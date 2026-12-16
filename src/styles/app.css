@@ -1182,7 +1182,10 @@ code {
 .preset__more summary {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   min-height: var(--tap);
+  min-width: var(--tap);
+  padding: 0 8px;
   color: var(--gold);
   font-weight: 600;
   cursor: pointer;

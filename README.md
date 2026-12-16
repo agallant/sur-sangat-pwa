@@ -18,7 +18,7 @@ what's next is tracked here, honestly:
 | Tanpura: tonic C to F#, fine tuning, Pa/Ma/Ni/off, Hindustani and Carnatic plucking | ✅ Working |
 | Tabla: 60-entry theka library ([sources](docs/TAALS.md)), 10–600 matras/min, laya, dayan and bayan levels, teep, beat display | ✅ Working |
 | Presets (10 to start, up to 50), your own thekas, JSON backup and restore | ✅ Working |
-| Keyboard shortcuts, browser tests at phone and tablet sizes | 🚧 Next |
+| Keyboard shortcuts (listed in Settings), browser tests at phone, tablet and desktop sizes | ✅ Working |
 
 ## Install it on your phone or tablet
 
@@ -41,7 +41,31 @@ npm test           # unit tests (Vitest, no browser or audio device needed)
 npm run typecheck
 npm run lint
 npm run build      # static site in dist/
+npm run test:e2e   # browser tests (below)
 ```
+
+The browser tests build the site as GitHub Pages serves it, preview it, and drive Playwright's
+Chromium at seven sizes, from a 360 px phone to a desktop, portrait and landscape. They check that
+every screen fits with no sideways scrolling, that tap targets are at least 44 × 44 px, that there
+are no console errors, that both instruments play and fall silent on Stop all, that the beat
+display follows the tabla, that keyboard shortcuts work, and that the app opens and plays offline.
+They need a Playwright Chromium (`npx playwright install chromium`, once), so CI's `npm test`
+doesn't run them.
+
+### Keyboard shortcuts
+
+| Key | Does |
+| --- | --- |
+| Space | Play or pause everything |
+| Esc | Stop everything |
+| M | Mute or unmute the master output |
+| 1 / 2 | Start or stop the tanpura / the tabla |
+| `]` / `[` | Tabla tempo up / down by 1 |
+| `}` / `{` | Tabla tempo up / down by 10 |
+| `.` / `,` | Sa up / down a semitone |
+
+They are ignored while typing in a field or with Ctrl, Alt or ⌘ held, and Space on a focused
+button presses that button.
 
 To try the production build, including the service worker and offline mode, at the same path as
 GitHub Pages:
