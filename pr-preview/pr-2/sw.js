@@ -18,9 +18,9 @@
 const sw = /** @type {any} */ (self);
 
 /** @type {string[]} */
-const PRECACHE = ["","assets/index-BPvdQchi.css","assets/index-D7Jdx9zz.js","icons/apple-touch-icon.png","icons/favicon.svg","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png","manifest.webmanifest"];
+const PRECACHE = ["","assets/index-BPvdQchi.css","assets/index-D2nXEsIb.js","icons/apple-touch-icon.png","icons/favicon.svg","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png","manifest.webmanifest"];
 /** @type {string} */
-const VERSION = "2499ea5c47ab";
+const VERSION = "944c54a05686";
 
 const SCOPE = new URL(sw.registration.scope).pathname;
 // Caches are named per scope: the live app and each preview share the origin's Cache Storage,
@@ -48,6 +48,8 @@ sw.addEventListener('activate', (/** @type {ExtendableEvent} */ event) => {
 });
 
 sw.addEventListener('message', (/** @type {ExtendableMessageEvent} */ event) => {
+  // Only the app's own pages may ask for a takeover.
+  if (event.origin !== sw.location.origin) return;
   if (event.data && event.data.type === 'SKIP_WAITING') sw.skipWaiting();
 });
 
