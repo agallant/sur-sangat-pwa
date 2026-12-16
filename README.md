@@ -15,8 +15,8 @@ what's next is tracked here, honestly:
 | --- | --- |
 | App shell, offline install, settings that survive restarts | ✅ Working |
 | Shared audio engine: start on tap, master volume and mute, limiter, interruption recovery | ✅ Working |
-| Tanpura: tonic C to F#, fine tuning, Pa/Ma/Ni/off, Hindustani and Carnatic plucking | 🚧 Next |
-| Tabla: 60-entry taal catalog, 10–600 matras/min, bayan level, teep, beat display | 🔜 Planned |
+| Tanpura: tonic C to F#, fine tuning, Pa/Ma/Ni/off, Hindustani and Carnatic plucking | ✅ Working |
+| Tabla: 60-entry taal catalog, 10–600 matras/min, bayan level, teep, beat display | 🚧 Next |
 | Presets (10+), custom thekas, JSON backup and restore | 🔜 Planned |
 
 ## Install it on your phone or tablet
