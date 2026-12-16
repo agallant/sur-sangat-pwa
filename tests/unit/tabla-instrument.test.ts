@@ -4,7 +4,7 @@ import { AudioEngine } from '../../src/audio/AudioEngine';
 import { LookaheadClock } from '../../src/audio/scheduling/LookaheadClock';
 import { TablaInstrument, type StrokeRenderer } from '../../src/instruments/tabla/TablaInstrument';
 import { inlineStrokeRenderer } from '../../src/instruments/tabla/renderer';
-import { renderStroke, strokeDuration, type StrokeKind } from '../../src/instruments/tabla/strokes';
+import { renderStroke, strokeDuration, strokeSteps, type StrokeKind } from '../../src/instruments/tabla/strokes';
 import { TanpuraInstrument } from '../../src/instruments/tanpura/TanpuraInstrument';
 import { inlineStringRenderer } from '../../src/instruments/tanpura/renderer';
 import { thekaById } from '../../src/music/tabla/catalog';
@@ -33,6 +33,19 @@ describe('renderStroke', () => {
       expect(a.every(Number.isFinite)).toBe(true);
       expect(Math.max(...a.map(Math.abs))).toBeGreaterThan(0.3);
     }
+  });
+
+  it('renders the same samples in steps, pausing between modes', () => {
+    const p = { stroke: 'na' as const, hz: 277, sampleRate: SR, seed: 4 };
+    const steps = strokeSteps(p);
+    let pauses = 0;
+    let r = steps.next();
+    while (!r.done) {
+      pauses++;
+      r = steps.next();
+    }
+    expect(pauses).toBeGreaterThan(3);
+    expect(r.value).toEqual(renderStroke(p));
   });
 
   it('varies between seeds', () => {
@@ -193,6 +206,22 @@ describe('TablaInstrument', () => {
     run(2);
     expect(ctx.sources.length).toBe(count);
     expect(inst.recentBeats().every((b) => b.time < ctx.currentTime)).toBe(true);
+  });
+
+  it('keeps the stop fade of a ringing stroke inside its remaining lifetime', async () => {
+    // Tin at 0 rings; Te queued for 0.25 has already set Tin's quick damping and earlier stop.
+    const { ctx, inst, run } = await setup({ tempo: 240, variation: 0 }, parseTheka('Tin Te', ['X']));
+    inst.start(0);
+    run(0.15);
+    const tin = ctx.sources[0]!;
+    const deadline = tin.stoppedAt!;
+    expect(deadline).toBeLessThan(1);
+    const stopAt = ctx.currentTime;
+    inst.stop(stopAt);
+    const fade = (tin.connections[0] as FakeGain).gain.events.filter((e) => e.type === 'target').at(-1)!;
+    expect(fade.time).toBeCloseTo(stopAt, 9);
+    expect(stopAt + fade.extra! * 8).toBeLessThanOrEqual(tin.stoppedAt! + 1e-9);
+    expect(tin.stoppedAt!).toBeLessThanOrEqual(deadline + 1e-9);
   });
 
   it('cancels strokes that were queued for after the stop', async () => {

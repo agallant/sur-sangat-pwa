@@ -212,9 +212,12 @@ export class TablaInstrument implements Instrument {
   private damp(drum: Drum, time: number, timeConstant: number): void {
     for (const v of this.voices[drum]) {
       if (v.start >= time || v.end <= time) continue;
+      // Never stretch a fade past the stroke's end (an earlier damping may already have set a
+      // stop): the fade must reach silence before the source stops, or it would cut off.
+      const tc = Math.min(timeConstant, (v.end - time) / 8);
       v.gain.gain.cancelScheduledValues(time);
-      v.gain.gain.setTargetAtTime(0, time, timeConstant);
-      const stopAt = time + timeConstant * 8;
+      v.gain.gain.setTargetAtTime(0, time, tc);
+      const stopAt = time + tc * 8;
       if (stopAt < v.end) {
         stopSource(v.source, stopAt);
         v.end = stopAt;

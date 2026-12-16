@@ -186,7 +186,20 @@ export function isRinging(stroke: StrokeKind): boolean {
   return stroke === 'na' || stroke === 'tin' || stroke === 'tun' || stroke === 'ge';
 }
 
+/** Renders one stroke in one go (in the worker, and in tests). */
 export function renderStroke(p: StrokeRenderParams): Float32Array {
+  const steps = strokeSteps(p);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/**
+ * The same render, pausing after each mode (a millisecond or two of work), so a main-thread
+ * caller can yield to the page between them.
+ */
+export function* strokeSteps(p: StrokeRenderParams): Generator<void, Float32Array> {
   const model = MODELS[p.stroke];
   const sr = p.sampleRate;
   const n = Math.max(1, Math.floor(model.duration * sr));
@@ -232,6 +245,7 @@ export function renderStroke(p: StrokeRenderParams): Float32Array {
       s *= norm;
       c *= norm;
     }
+    yield;
   }
 
   // Contact noise: decaying, one-pole low-passed white noise.
