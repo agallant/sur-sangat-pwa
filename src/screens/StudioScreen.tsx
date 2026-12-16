@@ -1,0 +1,132 @@
+import { EngineStatusBadge } from '../components/EngineStatus';
+import { Slider } from '../components/Slider';
+import { engine, engineState } from '../app/engine';
+import { online } from '../services/platform';
+import { applyUpdate, updateReady } from '../pwa/register';
+import { settings, settingsSaved, updateSettings } from '../state/store';
+
+function RecoveryBanner() {
+  const { status, interrupted } = engineState.value;
+  const lost = status === 'suspended' || status === 'interrupted' || (status === 'running' && interrupted.size > 0);
+  if (!lost) return null;
+  return (
+    <div class="banner banner--warn" role="alert">
+      <span>
+        {status === 'interrupted'
+          ? 'Another app or a call took over the audio.'
+          : 'The browser paused the audio.'}{' '}
+        {interrupted.size > 0 ? 'Tap to pick up where you left off.' : 'Tap to turn it back on.'}
+      </span>
+      <button type="button" class="btn btn--primary" onClick={() => void engine.recover()}>
+        Resume audio
+      </button>
+    </div>
+  );
+}
+
+function UpdateBanner() {
+  if (!updateReady.value) return null;
+  return (
+    <div class="banner" role="status">
+      <span>A new version of SurSangat is ready.</span>
+      <button type="button" class="btn" onClick={applyUpdate}>
+        Update
+      </button>
+    </div>
+  );
+}
+
+function MasterStrip() {
+  const { status } = engineState.value;
+  const master = settings.value.master;
+  const needsStart = status === 'idle' || status === 'error' || status === 'closed';
+  return (
+    <section class="panel master" aria-labelledby="master-title">
+      <div class="panel__head">
+        <h2 id="master-title" class="panel__title">
+          Master
+        </h2>
+        <EngineStatusBadge status={status} />
+      </div>
+      <div class="master__controls">
+        {needsStart && (
+          <button type="button" class="btn btn--primary btn--wide" onClick={() => void engine.unlock()}>
+            Start audio engine
+          </button>
+        )}
+        {status === 'unsupported' && (
+          <p class="note">This browser has no Web Audio support, so SurSangat can't make sound here.</p>
+        )}
+        <div class="master__volume">
+          <Slider
+            label="Master volume"
+            value={master.volume}
+            min={0}
+            max={100}
+            onChange={(volume) => updateSettings((s) => ({ ...s, master: { ...s.master, volume } }))}
+          />
+        </div>
+        <button
+          type="button"
+          class={`btn btn--toggle${master.muted ? ' is-on' : ''}`}
+          aria-pressed={master.muted}
+          onClick={() => updateSettings((s) => ({ ...s, master: { ...s.master, muted: !s.master.muted } }))}
+        >
+          {master.muted ? 'Muted' : 'Mute'}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function ComingNext({ id, title, what }: { id: string; title: string; what: string }) {
+  return (
+    <section class="panel instrument" aria-labelledby={`${id}-title`}>
+      <div class="panel__head">
+        <h2 id={`${id}-title`} class="panel__title">
+          {title}
+        </h2>
+        <span class="badge badge--idle">Not built yet</span>
+      </div>
+      <p class="note">{what}</p>
+    </section>
+  );
+}
+
+export function StudioScreen() {
+  return (
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <img src={`${import.meta.env.BASE_URL}icons/favicon.svg`} alt="" width="36" height="36" />
+          <div>
+            <h1 class="brand__name">SurSangat</h1>
+            <p class="brand__tag">Indian Classical Music Studio</p>
+          </div>
+        </div>
+        <div class="topbar__right">
+          {!online.value && <span class="badge badge--offline">Offline</span>}
+          {!settingsSaved.value && <span class="badge badge--error">Settings not saved</span>}
+          <a class="btn" href="#settings">
+            Settings
+          </a>
+        </div>
+      </header>
+      <UpdateBanner />
+      <RecoveryBanner />
+      <main class="studio">
+        <MasterStrip />
+        <ComingNext
+          id="tanpura"
+          title="Tanpura"
+          what="The four-string drone (tonic, fine tuning, Pa/Ma/Ni, Hindustani and Carnatic plucking) is being built and arrives in the next update."
+        />
+        <ComingNext
+          id="tabla"
+          title="Tabla"
+          what="The tabla (taal library, tempo from 10 to 600 matras a minute, bayan level, teep) arrives after the tanpura."
+        />
+      </main>
+    </div>
+  );
+}

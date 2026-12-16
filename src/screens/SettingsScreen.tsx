@@ -1,0 +1,255 @@
+import { useSignal } from '@preact/signals';
+import { useEffect } from 'preact/hooks';
+import { engine, engineState } from '../app/engine';
+import { BUILD } from '../build-info';
+import { engineStatusText } from '../components/EngineStatus';
+import { Segmented } from '../components/Segmented';
+import { Switch } from '../components/Switch';
+import {
+  installAvailable,
+  isIos,
+  isStandalone,
+  promptInstall,
+  requestPersistence,
+  storageInfo,
+  type StorageInfo,
+} from '../services/platform';
+import { offlineReady } from '../pwa/register';
+import { resetSettings, settings, updateSettings } from '../state/store';
+import type { LatencyPreference, LayoutPreference, MotionPreference } from '../state/settings';
+
+function formatBytes(n: number | null): string {
+  if (n === null) return 'unknown';
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function ms(seconds: number | null): string {
+  return seconds === null ? 'not reported' : `${Math.round(seconds * 1000)} ms`;
+}
+
+function Diagnostics() {
+  const tick = useSignal(0);
+  useEffect(() => {
+    const t = setInterval(() => (tick.value += 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  void tick.value;
+  void engineState.value;
+  const d = engine.diagnostics();
+  return (
+    <dl class="facts">
+      <dt>Engine</dt>
+      <dd>{engineStatusText(d.status)}</dd>
+      <dt>Sample rate</dt>
+      <dd>{d.sampleRate ? `${d.sampleRate} Hz` : '—'}</dd>
+      <dt>Base latency</dt>
+      <dd>{d.sampleRate ? ms(d.baseLatency) : '—'}</dd>
+      <dt>Output latency</dt>
+      <dd>{d.sampleRate ? ms(d.outputLatency) : '—'}</dd>
+      <dt>Audio clock</dt>
+      <dd>{d.currentTime === null ? '—' : `${d.currentTime.toFixed(1)} s`}</dd>
+      <dt>Limiter</dt>
+      <dd>{d.limiterReductionDb < -0.1 ? `${d.limiterReductionDb.toFixed(1)} dB` : 'idle'}</dd>
+      <dt>Recoveries</dt>
+      <dd>{d.recoveries}</dd>
+      {d.lastError && (
+        <>
+          <dt>Last error</dt>
+          <dd>{d.lastError}</dd>
+        </>
+      )}
+    </dl>
+  );
+}
+
+function StorageSection() {
+  const info = useSignal<StorageInfo | null>(null);
+  const message = useSignal('');
+  const refresh = () => void storageInfo().then((i) => (info.value = i));
+  useEffect(refresh, []);
+  const i = info.value;
+  return (
+    <section class="panel" aria-labelledby="storage-title">
+      <h2 id="storage-title" class="panel__title">
+        Storage
+      </h2>
+      <dl class="facts">
+        <dt>Used</dt>
+        <dd>
+          {formatBytes(i?.usage ?? null)}
+          {i?.quota ? ` of ${formatBytes(i.quota)}` : ''}
+        </dd>
+        <dt>Protected from clean-up</dt>
+        <dd>{i?.persisted === null || !i ? 'unknown' : i.persisted ? 'yes' : 'no'}</dd>
+        <dt>Offline copy</dt>
+        <dd>{offlineReady.value ? 'installed' : 'not yet'}</dd>
+      </dl>
+      <p class="note">
+        Settings are kept on this device only. Browsers can clear data for sites you haven't added
+        to the home screen (Safari does after a few weeks without a visit), so install the app and
+        allow protected storage to keep them.
+      </p>
+      <div class="actions">
+        {i?.persisted === false && (
+          <button
+            type="button"
+            class="btn"
+            onClick={() =>
+              void requestPersistence().then((ok) => {
+                message.value = ok ? 'Storage is now protected.' : 'The browser declined. Installing the app usually helps.';
+                refresh();
+              })
+            }
+          >
+            Protect storage
+          </button>
+        )}
+        <button
+          type="button"
+          class="btn btn--danger"
+          onClick={() => {
+            if (window.confirm('Reset every setting to its default?')) {
+              resetSettings();
+              message.value = 'Settings reset.';
+            }
+          }}
+        >
+          Reset settings
+        </button>
+      </div>
+      {message.value && (
+        <p class="note" role="status">
+          {message.value}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function InstallSection() {
+  if (isStandalone()) {
+    return (
+      <section class="panel" aria-labelledby="install-title">
+        <h2 id="install-title" class="panel__title">
+          Install
+        </h2>
+        <p class="note">SurSangat is installed on this device.</p>
+      </section>
+    );
+  }
+  return (
+    <section class="panel" aria-labelledby="install-title">
+      <h2 id="install-title" class="panel__title">
+        Install
+      </h2>
+      {installAvailable.value ? (
+        <button type="button" class="btn btn--primary" onClick={() => void promptInstall()}>
+          Install SurSangat
+        </button>
+      ) : isIos() ? (
+        <p class="note">
+          In Safari, tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>. The
+          installed app opens full screen and works offline.
+        </p>
+      ) : (
+        <p class="note">
+          Use your browser's menu and choose <strong>Install app</strong> or{' '}
+          <strong>Add to Home screen</strong>. The installed app works offline.
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function SettingsScreen() {
+  const s = settings.value;
+  return (
+    <div class="app">
+      <header class="topbar">
+        <a class="btn" href="#">
+          ← Studio
+        </a>
+        <h1 class="topbar__title">Settings</h1>
+        <span />
+      </header>
+      <main class="settings">
+        <section class="panel" aria-labelledby="audio-title">
+          <h2 id="audio-title" class="panel__title">
+            Audio
+          </h2>
+          <Segmented<LatencyPreference>
+            label="Output buffer"
+            value={s.audio.latency}
+            options={[
+              { value: 'playback', label: 'Steady' },
+              { value: 'balanced', label: 'Balanced' },
+              { value: 'interactive', label: 'Low latency' },
+            ]}
+            onChange={(latency) => updateSettings((c) => ({ ...c, audio: { ...c.audio, latency } }))}
+          />
+          <p class="note">
+            "Steady" gives the most glitch-free playback on busy phones. A change applies the next
+            time the app starts.
+          </p>
+          <Switch
+            label="Pause when the app is hidden"
+            description="Off: keeps playing with the screen locked or in another app, where the system allows it."
+            checked={s.audio.pauseWhenHidden}
+            onChange={(pauseWhenHidden) => updateSettings((c) => ({ ...c, audio: { ...c.audio, pauseWhenHidden } }))}
+          />
+          <h3 class="panel__subtitle">Diagnostics</h3>
+          <Diagnostics />
+        </section>
+
+        <section class="panel" aria-labelledby="display-title">
+          <h2 id="display-title" class="panel__title">
+            Display
+          </h2>
+          <Segmented<LayoutPreference>
+            label="Layout"
+            value={s.display.layout}
+            options={[
+              { value: 'auto', label: 'Automatic' },
+              { value: 'compact', label: 'Compact' },
+              { value: 'studio', label: 'Studio' },
+            ]}
+            onChange={(layout) => updateSettings((c) => ({ ...c, display: { ...c.display, layout } }))}
+          />
+          <Segmented<MotionPreference>
+            label="Animation"
+            value={s.display.motion}
+            options={[
+              { value: 'system', label: 'System' },
+              { value: 'reduce', label: 'Reduced' },
+              { value: 'full', label: 'Full' },
+            ]}
+            onChange={(motion) => updateSettings((c) => ({ ...c, display: { ...c.display, motion } }))}
+          />
+        </section>
+
+        <StorageSection />
+        <InstallSection />
+
+        <section class="panel" aria-labelledby="about-title">
+          <h2 id="about-title" class="panel__title">
+            About
+          </h2>
+          <p class="note">
+            SurSangat is a digital tabla and tanpura for Indian classical music practice. It runs
+            entirely on this device: no account, no server, no tracking. Every sound is synthesized
+            on the device.
+          </p>
+          <dl class="facts">
+            <dt>Version</dt>
+            <dd>{BUILD.version}</dd>
+            <dt>Build</dt>
+            <dd>
+              {BUILD.label} · <code>{BUILD.shortSha}</code>
+            </dd>
+          </dl>
+        </section>
+      </main>
+    </div>
+  );
+}

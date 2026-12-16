@@ -1,49 +1,79 @@
-<!--
-TEMPLATE-README: this file still describes the template, not an app.
-Claude: in the first PR that adds the app, replace this whole file with a README for the app
-(see "Bootstrapping a new repo" in CLAUDE.md), and delete this comment.
--->
+# SurSangat — Indian Classical Music Studio
 
-# Claude + CodeRabbit PWA template
+A digital **tabla and tanpura** for Indian classical music practice, as an installable web app
+for phones, tablets and desktops. It runs entirely on your device: no account, no server, no
+downloads after the first visit, and it keeps working offline.
 
-A GitHub template for TypeScript progressive web apps aimed at phones and tablets, built by
-Claude, reviewed by CodeRabbit, and deployed to GitHub Pages. No backend.
+**Live app:** https://agallant.github.io/sur-sangat-pwa/
 
-Claude opens every change as a pull request. CI, CodeQL, zizmor, Dependency review, a Lighthouse
-mobile audit of a live preview, and CodeRabbit's review all have to pass, and then the PR merges
-by itself and `main` deploys.
+## Status
 
-The template commits to **TypeScript** and **GitHub Pages**, nothing else: no framework, bundler,
-test runner or package manager is chosen for you. CI calls `package.json` scripts by name
-(`build`, `typecheck`, `lint`, `test`) and detects npm, pnpm, Yarn or Bun from the lockfile.
+SurSangat is being built in small steps, each one a reviewed pull request. What works today and
+what's next is tracked here, honestly:
 
-## Start a new app from this template
-
-**Once:** mark this repo as a template, create a setup token and store it, and install the
-CodeRabbit and Claude GitHub Apps. About five minutes, following
-[Setting up repos](.github/setup/README.md#setting-up-repos).
-
-**Then, for each app:** start a session at [claude.ai/code](https://claude.ai/code) on this
-template repo and ask for it, e.g. *"Create a new app repo <your-account>/space-dodge: a one-thumb
-arcade game for phones. Then develop it: …"*. Claude has the **Repo setup** workflow create and
-configure the repo (settings, merge gates, GitHub Pages, Claude app access), then builds the app
-in the same session.
-
-The guide also covers why settings and app access can't be baked into the template, what the
-setup token can do, and how to set up a repo without it: **[.github/setup/README.md](.github/setup/README.md)**.
-
-## What's in here
-
-| Path | Purpose |
+| Area | Status |
 | --- | --- |
-| [`CLAUDE.md`](CLAUDE.md) | How Claude works in the repo: PR workflow, CI contract, PWA and mobile guidance, first-run bootstrap |
-| [`.coderabbit.yaml`](.coderabbit.yaml) | CodeRabbit review settings: request changes, then approve |
-| [`.github/workflows/`](.github/workflows) | CI, CodeQL, zizmor, Dependency review, PR preview + Lighthouse, deploy; plus Repo setup, which runs only in the template |
-| [`.github/setup/`](.github/setup) | Setup script, `main` ruleset JSON, and the setup guide |
-| [`.github/actions/setup/`](.github/actions/setup) | Shared step: detect package manager, install Node and dependencies |
-| [`.github/lighthouserc.json`](.github/lighthouserc.json) | Lighthouse thresholds for the preview audit |
-| `.editorconfig`, `.gitattributes`, `.gitignore`, `.nvmrc` | Editor and Git defaults; Node version for CI |
+| App shell, offline install, settings that survive restarts | ✅ Working |
+| Shared audio engine: start on tap, master volume and mute, limiter, interruption recovery | ✅ Working |
+| Tanpura: tonic C to F#, fine tuning, Pa/Ma/Ni/off, Hindustani and Carnatic plucking | 🚧 Next |
+| Tabla: 60-entry taal catalog, 10–600 matras/min, bayan level, teep, beat display | 🔜 Planned |
+| Presets (10+), custom thekas, JSON backup and restore | 🔜 Planned |
 
-Changes to this template go through the same PR flow once it's set up (step 5 of the one-time
-setup). There's no app here to build, so CI, CodeQL's JS/TS analysis, previews and Lighthouse
-pass without doing anything until a `package.json` exists.
+## Install it on your phone or tablet
+
+- **iPhone / iPad (Safari):** open the live app, tap **Share**, then **Add to Home Screen**.
+- **Android (Chrome):** open the live app and tap **Install app** in the menu, or the install
+  button in SurSangat's Settings.
+- **Desktop (Chrome, Edge):** click the install icon in the address bar.
+
+The installed app opens full screen and works with no connection. Safari can clear data for
+sites that aren't on the home screen, so install it if you want your settings kept.
+
+## Run it locally
+
+Needs Node.js 24 (see `.nvmrc`; 22 also works).
+
+```sh
+npm install
+npm run dev        # development server at http://localhost:5173/
+npm test           # unit tests (Vitest, no browser or audio device needed)
+npm run typecheck
+npm run lint
+npm run build      # static site in dist/
+```
+
+To try the production build, including the service worker and offline mode, at the same path as
+GitHub Pages:
+
+```sh
+BASE_PATH=/sur-sangat-pwa/ npm run build
+BASE_PATH=/sur-sangat-pwa/ npx vite preview   # http://localhost:4173/sur-sangat-pwa/
+```
+
+## Stack
+
+- **TypeScript** throughout, **Vite** for the build.
+- **Preact** with **@preact/signals** for the UI: React's component model at about a tenth of
+  the size, and signals update only the controls that changed, so the UI never re-renders the
+  audio path.
+- **Web Audio API** for all sound: one shared `AudioContext`, a mixer with a channel per
+  instrument, and audio-clock scheduling (no `setInterval` timing). Sounds are synthesized on the
+  device, so no recordings are downloaded or licensed.
+- A small hand-written **service worker** (`src/pwa/service-worker.js`) instead of Workbox: it
+  precaches the build, stays out of PR previews and never reloads during a practice session.
+- **Vitest** for unit tests against an in-memory fake `AudioContext`.
+- Settings in `localStorage`; presets and custom thekas will use IndexedDB.
+
+How the pieces fit together, and the plan for the rest: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## How changes land
+
+Every change is a pull request that has to pass CI, CodeQL, zizmor, dependency review, a
+Lighthouse audit of a live preview, and a CodeRabbit review before it merges and deploys. See
+[.github/setup/README.md](.github/setup/README.md) for the pipeline and
+[CLAUDE.md](CLAUDE.md) for how work is done here.
+
+## Credits
+
+SurSangat is an original app. Its feature set takes the Radel Milan+ digital tabla-tanpura as a
+reference point, but it uses none of Radel's branding, artwork, recordings or software.
