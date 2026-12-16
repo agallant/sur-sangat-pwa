@@ -1,0 +1,156 @@
+import { describe, expect, it } from 'vitest';
+import { ImportError, makeBackup, makeThekaFile, mergeLibraries, parseImport } from '../../src/state/backup';
+import {
+  MAX_PRESETS,
+  applySession,
+  isRejected,
+  sanitizeLibrary,
+  sanitizePreset,
+  sanitizeUserTheka,
+  sessionOf,
+  starterPresets,
+  thekaChecker,
+  toTheka,
+  type Library,
+  type UserTheka,
+} from '../../src/state/library';
+import { DEFAULT_SETTINGS } from '../../src/state/settings';
+
+const myTheka: UserTheka = {
+  id: 'u-abc',
+  name: 'My Keherwa',
+  taal: 'Keherwa',
+  notation: 'Dha Ge Na Ti^ | Na Ka Dhi Na',
+  markers: ['X', '0'],
+  defaultTempo: 140,
+  updatedAt: 1,
+};
+
+const builtIn = thekaChecker([]);
+
+describe('starter presets', () => {
+  it('gives ten valid presets that use built-in thekas', () => {
+    const presets = starterPresets();
+    expect(presets).toHaveLength(10);
+    expect(new Set(presets.map((p) => p.id)).size).toBe(10);
+    for (const p of presets) {
+      const clean = sanitizePreset(p, builtIn);
+      expect(isRejected(clean)).toBe(false);
+      expect(clean).toMatchObject({ id: p.id, name: p.name, session: p.session });
+    }
+  });
+});
+
+describe('user thekas', () => {
+  it('accept valid notation and become playable', () => {
+    const t = sanitizeUserTheka(myTheka);
+    expect(t).toEqual(myTheka);
+    expect(toTheka(myTheka).parsed.matras).toHaveLength(8);
+  });
+
+  it('are rejected with the parser’s reason when the notation is wrong', () => {
+    const t = sanitizeUserTheka({ ...myTheka, notation: 'Dha Xyz | Na' });
+    expect(isRejected(t) && t.reason).toMatch(/Unknown bol "Xyz"/);
+    expect(isRejected(sanitizeUserTheka({ ...myTheka, name: '  ' }))).toBe(true);
+    expect(isRejected(sanitizeUserTheka({ ...myTheka, markers: 'X 0' }))).toBe(true);
+    expect(isRejected(sanitizeUserTheka(null))).toBe(true);
+  });
+
+  it('never take a built-in id, and get a fresh id if theirs is malformed', () => {
+    const t = sanitizeUserTheka({ ...myTheka, id: 't00' });
+    expect(isRejected(t)).toBe(false);
+    expect((t as UserTheka).id).toMatch(/^u-/);
+    expect((t as UserTheka).id).not.toBe('t00');
+  });
+});
+
+describe('library sanitizing', () => {
+  it('keeps valid entries, drops invalid ones with reasons, and resolves own thekas', () => {
+    const { library, rejected } = sanitizeLibrary({
+      thekas: [myTheka, { name: 'Broken', notation: 'Q', markers: ['X'] }],
+      presets: [
+        { id: 'p-1', name: 'Mine', session: { tabla: { thekaId: 'u-abc', tempo: 150 } } },
+        { id: 'p-2', name: 'Lost theka', session: { tabla: { thekaId: 'u-gone' } } },
+        { name: '' },
+      ],
+    });
+    expect(library.thekas.map((t) => t.id)).toEqual(['u-abc']);
+    expect(library.presets.map((p) => p.session.tabla.thekaId)).toEqual(['u-abc', 't00']);
+    expect(library.presets[0]!.session.tabla.tempo).toBe(150);
+    expect(rejected.map((r) => r.what)).toEqual(['Theka "Broken"', 'A preset']);
+  });
+
+  it('enforces the preset limit and removes duplicate ids', () => {
+    const many = Array.from({ length: MAX_PRESETS + 3 }, (_, i) => ({ id: `p-${i % (MAX_PRESETS + 2)}`, name: `P${i}`, session: {} }));
+    const { library, rejected } = sanitizeLibrary({ presets: many });
+    expect(library.presets).toHaveLength(MAX_PRESETS);
+    expect(rejected.length).toBeGreaterThan(0);
+    expect(sanitizeLibrary('nonsense').library).toEqual({ version: 1, presets: [], thekas: [] });
+  });
+});
+
+describe('sessions', () => {
+  it('recall everything musical but keep display and audio preferences', () => {
+    const current = { ...DEFAULT_SETTINGS, display: { layout: 'studio' as const, motion: 'reduce' as const } };
+    const preset = starterPresets()[3]!; // Jhaptaal · D
+    const next = applySession(current, preset.session, builtIn);
+    expect(next.tabla.thekaId).toBe('t40');
+    expect(next.pitch.tonic).toBe(50);
+    expect(next.display).toEqual(current.display);
+    expect(sessionOf(next)).toEqual(preset.session);
+  });
+});
+
+describe('backup files', () => {
+  const lib: Library = { version: 1, thekas: [myTheka], presets: [{ id: 'p-x', name: 'With mine', session: { ...sessionOf(DEFAULT_SETTINGS), tabla: { ...DEFAULT_SETTINGS.tabla, thekaId: 'u-abc' } }, updatedAt: 5 }] };
+
+  it('round-trips a full backup', () => {
+    const settings = { ...DEFAULT_SETTINGS, tabla: { ...DEFAULT_SETTINGS.tabla, thekaId: 'u-abc' } };
+    const file = JSON.stringify(makeBackup(settings, lib, new Date('2026-01-02T00:00:00Z')));
+    const parsed = parseImport(file);
+    expect(parsed.kind).toBe('backup');
+    expect(parsed.library).toEqual(lib);
+    expect(parsed.settings).toEqual(settings);
+    expect(parsed.rejected).toEqual([]);
+  });
+
+  it('reads a theka-only file', () => {
+    const parsed = parseImport(JSON.stringify(makeThekaFile([myTheka])));
+    expect(parsed.kind).toBe('thekas');
+    expect(parsed.settings).toBeNull();
+    expect(parsed.library.thekas).toEqual([myTheka]);
+  });
+
+  it('refuses files that are not SurSangat backups, or from a newer version', () => {
+    expect(() => parseImport('not json')).toThrow(ImportError);
+    expect(() => parseImport('[]')).toThrow(/isn't a SurSangat backup/);
+    expect(() => parseImport(JSON.stringify({ app: 'other', kind: 'backup', version: 1 }))).toThrow(/isn't a SurSangat backup/);
+    expect(() => parseImport(JSON.stringify({ app: 'sursangat', kind: 'backup', version: 99, thekas: [] }))).toThrow(/newer version/);
+    expect(() => parseImport('x'.repeat(3 * 1024 * 1024))).toThrow(/too large/);
+  });
+
+  it('reports bad entries in an otherwise good file', () => {
+    const parsed = parseImport(JSON.stringify({ app: 'sursangat', kind: 'thekas', version: 1, thekas: [myTheka, { name: 'Bad', notation: 'Dha', markers: ['0', 'X'] }] }));
+    expect(parsed.library.thekas).toHaveLength(1);
+    expect(parsed.rejected).toHaveLength(1);
+  });
+
+  it('merges without overwriting: clashing ids get new ones, and presets follow their theka', () => {
+    const changed: UserTheka = { ...myTheka, notation: 'Dha Dha | Na Na' };
+    const incoming: Library = { version: 1, thekas: [changed], presets: [{ ...lib.presets[0]!, name: 'Imported' }] };
+    const { library, added } = mergeLibraries(lib, incoming);
+    expect(added).toEqual({ presets: 1, thekas: 1 });
+    expect(library.thekas).toHaveLength(2);
+    const newId = library.thekas[1]!.id;
+    expect(newId).not.toBe('u-abc');
+    const imported = library.presets.find((p) => p.name === 'Imported')!;
+    expect(imported.id).not.toBe('p-x');
+    expect(imported.session.tabla.thekaId).toBe(newId);
+  });
+
+  it('skips identical thekas when merging', () => {
+    const { library, added } = mergeLibraries(lib, { version: 1, thekas: [myTheka], presets: [] });
+    expect(added.thekas).toBe(0);
+    expect(library.thekas).toHaveLength(1);
+  });
+});

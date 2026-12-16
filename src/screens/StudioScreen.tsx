@@ -1,6 +1,7 @@
 import { EngineStatusBadge } from '../components/EngineStatus';
 import { PitchControl } from '../components/PitchControl';
 import { Slider } from '../components/Slider';
+import { PresetsPanel } from '../components/presets/PresetsPanel';
 import { TablaPanel } from '../components/tabla/TablaPanel';
 import { TanpuraPanel } from '../components/tanpura/TanpuraPanel';
 import { engine, engineState } from '../app/engine';
@@ -121,6 +122,7 @@ export function StudioScreen() {
         <MasterStrip />
         <TanpuraPanel />
         <TablaPanel />
+        <PresetsPanel />
       </main>
     </div>
   );

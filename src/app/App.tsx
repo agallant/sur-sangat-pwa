@@ -2,16 +2,18 @@ import { useSignal } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { StudioScreen } from '../screens/StudioScreen';
+import { ThekasScreen } from '../screens/ThekasScreen';
 import { settings } from '../state/store';
 
-type Screen = 'studio' | 'settings';
+type Screen = 'studio' | 'settings' | 'thekas';
 
 function screenFromHash(): Screen {
-  return window.location.hash === '#settings' ? 'settings' : 'studio';
+  const h = window.location.hash;
+  return h === '#settings' ? 'settings' : h === '#thekas' ? 'thekas' : 'studio';
 }
 
 /**
- * Two screens, switched by the URL hash so the back button and gestures work as expected and a
+ * Screens, switched by the URL hash so the back button and gestures work as expected and a
  * reload keeps the player where they were. Hash routing needs no server rewrites on GitHub Pages.
  */
 export function App() {
@@ -30,5 +32,7 @@ export function App() {
     root.dataset.motion = motion;
   }, [layout, motion]);
 
-  return screen.value === 'settings' ? <SettingsScreen /> : <StudioScreen />;
+  if (screen.value === 'settings') return <SettingsScreen />;
+  if (screen.value === 'thekas') return <ThekasScreen />;
+  return <StudioScreen />;
 }
