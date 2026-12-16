@@ -82,7 +82,7 @@ export class AudioContextManager {
       this.setStatus('running');
       return true;
     }
-    if (this.wasRunning) this.recoveries += 1;
+    const recovering = this.wasRunning;
     this.setStatus('starting');
     try {
       await ctx.resume();
@@ -91,7 +91,10 @@ export class AudioContextManager {
       return false;
     }
     this.syncStatus();
-    return (ctx.state as AudioContextState) === 'running';
+    const running = (ctx.state as AudioContextState) === 'running';
+    // Count recoveries that worked; failed attempts are reported through lastError.
+    if (running && recovering) this.recoveries += 1;
+    return running;
   }
 
   /** Suspends the clock (used when the player chose to pause audio while the app is hidden). */

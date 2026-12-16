@@ -10,6 +10,8 @@ export interface EngineSnapshot {
   playing: ReadonlySet<InstrumentId>;
   /** Instruments that were playing when the audio was interrupted, waiting for a tap. */
   interrupted: ReadonlySet<InstrumentId>;
+  /** Instruments asked to start that are still preparing (unlocking audio, loading sounds). */
+  starting: ReadonlySet<InstrumentId>;
 }
 
 /**
@@ -62,7 +64,12 @@ export class AudioEngine {
   snapshot(): EngineSnapshot {
     const playing = new Set<InstrumentId>();
     for (const [id, inst] of this.instruments) if (inst.playing) playing.add(id);
-    return { status: this.manager.getStatus(), playing, interrupted: new Set(this.interruptedSet) };
+    return {
+      status: this.manager.getStatus(),
+      playing,
+      interrupted: new Set(this.interruptedSet),
+      starting: new Set(this.pending.keys()),
+    };
   }
 
   isPlaying(id: InstrumentId): boolean {
@@ -82,11 +89,29 @@ export class AudioEngine {
     if (!inst) return false;
     const token = ++this.startToken;
     this.pending.set(id, token);
-    const ok = await this.unlock();
-    if (!ok || this.pending.get(id) !== token) return false;
-    const ctx = this.manager.context!;
-    await this.attach(inst, ctx);
+    this.emit();
+    // Gives up on this start, unless a newer start or a stop() has already taken it over.
+    const fail = () => {
+      if (this.pending.get(id) === token) this.pending.delete(id);
+      this.emit();
+      return false;
+    };
+    let ok: boolean;
+    try {
+      ok = await this.unlock();
+    } catch {
+      return fail();
+    }
+    if (!ok) return fail();
     // A stop() while we were preparing cancels this start.
+    if (this.pending.get(id) !== token) return false;
+    const ctx = this.manager.context!;
+    try {
+      await this.attach(inst, ctx);
+    } catch (err) {
+      console.error(`Could not prepare ${inst.label}`, err);
+      return fail();
+    }
     if (this.pending.get(id) !== token) return false;
     this.pending.delete(id);
     if (!inst.playing) inst.start(ctx.currentTime + START_DELAY_S);
@@ -147,9 +172,9 @@ export class AudioEngine {
     if (!ok) return false;
     const now = this.manager.context!.currentTime;
     for (const inst of this.instruments.values()) if (inst.playing) inst.resync?.(now);
-    const toRestart = [...this.interruptedSet];
-    this.interruptedSet.clear();
-    await Promise.all(toRestart.map((id) => this.start(id)));
+    // start() forgets each one once it is playing again; any that fail stay listed (and the
+    // banner stays up) so the player can try again.
+    await Promise.all([...this.interruptedSet].map((id) => this.start(id)));
     this.emit();
     return true;
   }
@@ -169,13 +194,22 @@ export class AudioEngine {
     return { ...this.manager.diagnostics(), limiterReductionDb: this.mixer?.gainReductionDb() ?? 0 };
   }
 
-  /** Optional "pause when hidden" behavior; the default keeps playing in the background. */
+  /**
+   * Optional "pause when hidden" behavior; the default keeps playing in the background. What it
+   * stops is remembered like an interruption, so the Resume button (or Play all) brings it back.
+   */
   async handleHidden(hidden: boolean, pauseWhenHidden: boolean): Promise<void> {
-    if (!pauseWhenHidden) return;
-    if (hidden && this.anyPlaying()) {
-      this.pauseAll();
-      await this.manager.suspend();
+    if (!pauseWhenHidden || !hidden || !this.anyPlaying()) return;
+    const ctx = this.manager.context;
+    for (const [id, inst] of this.instruments) {
+      if (inst.playing || this.pending.has(id)) {
+        this.pending.delete(id);
+        this.interruptedSet.add(id);
+        if (inst.playing && ctx) inst.stop(ctx.currentTime);
+      }
     }
+    this.emit();
+    await this.manager.suspend();
   }
 
   async dispose(): Promise<void> {
@@ -197,10 +231,17 @@ export class AudioEngine {
     let p = this.attaching.get(inst.id);
     if (!p) {
       const channel = this.ensureMixer().channel(inst.id, this.channelState.get(inst.id));
-      p = Promise.resolve(inst.attach(ctx, channel.input)).then(() => {
-        this.attached.add(inst.id);
-        this.attaching.delete(inst.id);
-      });
+      p = Promise.resolve(inst.attach(ctx, channel.input)).then(
+        () => {
+          this.attached.add(inst.id);
+          this.attaching.delete(inst.id);
+        },
+        (err: unknown) => {
+          // Forget the failed attempt so the next start tries again.
+          this.attaching.delete(inst.id);
+          throw err;
+        },
+      );
       this.attaching.set(inst.id, p);
     }
     return p;

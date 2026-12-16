@@ -68,6 +68,25 @@ describe('AudioContextManager', () => {
     expect(manager.diagnostics().recoveries).toBe(1);
   });
 
+  it('counts only recoveries that succeeded', async () => {
+    let ctx: FakeAudioContext | null = null;
+    const manager = new AudioContextManager(() => {
+      ctx = new FakeAudioContext();
+      return ctx as unknown as AudioContext;
+    });
+    await manager.unlock();
+    ctx!.setState('interrupted');
+    const resume = ctx!.resume.bind(ctx!);
+    ctx!.resume = async () => {
+      throw new Error('still in a call');
+    };
+    expect(await manager.unlock()).toBe(false);
+    expect(manager.diagnostics()).toMatchObject({ recoveries: 0, lastError: 'still in a call' });
+    ctx!.resume = resume;
+    expect(await manager.unlock()).toBe(true);
+    expect(manager.diagnostics().recoveries).toBe(1);
+  });
+
   it('reports a failure to create the context', async () => {
     const m = new AudioContextManager(() => {
       throw new Error('no device');
@@ -141,6 +160,50 @@ describe('AudioEngine', () => {
     expect(tabla.playing).toBe(true);
     expect(tanpura.playing).toBe(false);
     expect(engine.snapshot().interrupted.size).toBe(0);
+  });
+
+  it('forgets a start whose audio unlock failed, so the next tap retries', async () => {
+    const manager = new AudioContextManager(() => {
+      throw new Error('no device');
+    });
+    const engine = new AudioEngine(manager);
+    engine.register(new TestInstrument('tabla'));
+    expect(await engine.start('tabla')).toBe(false);
+    expect(engine.anyPlaying()).toBe(false);
+    expect(engine.snapshot().starting.size).toBe(0);
+  });
+
+  it('retries an instrument whose preparation failed', async () => {
+    const { engine, tabla } = setup();
+    let fail = true;
+    tabla.attach = async () => {
+      tabla.attachCount += 1;
+      if (fail) throw new Error('could not load');
+    };
+    expect(await engine.start('tabla')).toBe(false);
+    expect(engine.anyPlaying()).toBe(false);
+    fail = false;
+    expect(await engine.start('tabla')).toBe(true);
+    expect(tabla.attachCount).toBe(2);
+    expect(tabla.playing).toBe(true);
+  });
+
+  it('brings back what "pause when hidden" stopped', async () => {
+    const { engine, tabla, tanpura } = setup();
+    await engine.start('tanpura');
+    await engine.handleHidden(true, true);
+    expect(tanpura.playing).toBe(false);
+    expect(engine.snapshot().interrupted).toEqual(new Set(['tanpura']));
+    await engine.recover();
+    expect(tanpura.playing).toBe(true);
+    expect(tabla.playing).toBe(false);
+  });
+
+  it('keeps playing in the background by default', async () => {
+    const { engine, tanpura } = setup();
+    await engine.start('tanpura');
+    await engine.handleHidden(true, false);
+    expect(tanpura.playing).toBe(true);
   });
 
   it('rejects duplicate instrument ids', () => {

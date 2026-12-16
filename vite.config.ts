@@ -101,6 +101,8 @@ export default defineConfig({
   },
   plugins: [pwa()],
   build: {
+    // CI and the deploy read the folder named by the BUILD_DIR repository variable.
+    outDir: process.env.BUILD_DIR?.trim() || 'dist',
     target: 'es2022',
     sourcemap: false,
   },

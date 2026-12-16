@@ -15,7 +15,7 @@ import {
   type StorageInfo,
 } from '../services/platform';
 import { offlineReady } from '../pwa/register';
-import { resetSettings, settings, updateSettings } from '../state/store';
+import { resetSettings, settings, settingsSaved, updateSettings } from '../state/store';
 import type { LatencyPreference, LayoutPreference, MotionPreference } from '../state/settings';
 
 function formatBytes(n: number | null): string {
@@ -173,6 +173,14 @@ export function SettingsScreen() {
         <h1 class="topbar__title">Settings</h1>
         <span />
       </header>
+      {!settingsSaved.value && (
+        <div class="banner banner--warn" role="alert">
+          <span>
+            Changes can't be saved on this device right now (storage is full or blocked, as in
+            private browsing). They'll be lost when the app closes.
+          </span>
+        </div>
+      )}
       <main class="settings">
         <section class="panel" aria-labelledby="audio-title">
           <h2 id="audio-title" class="panel__title">

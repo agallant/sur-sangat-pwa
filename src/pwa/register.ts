@@ -15,7 +15,15 @@ function activate(worker: ServiceWorker): void {
 
 /** Reloads into the waiting version. */
 export function applyUpdate(): void {
-  if (waitingWorker) activate(waitingWorker);
+  const worker = waitingWorker;
+  if (!worker) return;
+  // Another tab may already have activated this version: then there will be no takeover event
+  // for this page, so reload straight away.
+  if (worker.state === 'activating' || worker.state === 'activated' || worker.state === 'redundant') {
+    window.location.reload();
+    return;
+  }
+  activate(worker);
 }
 
 /**
@@ -28,11 +36,11 @@ export function registerServiceWorker(isBusy: () => boolean): void {
   if (import.meta.env.DEV || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
   const base = import.meta.env.BASE_URL;
   const sw = navigator.serviceWorker;
-  const hadController = sw.controller !== null;
 
   sw.addEventListener('controllerchange', () => {
-    // The first install also fires this (clients.claim); only reload for an update we asked for.
-    if (reloadOnTakeover && hadController) window.location.reload();
+    // The first install also fires this (clients.claim), as does an update another tab applied:
+    // only reload for a takeover this page asked for.
+    if (reloadOnTakeover) window.location.reload();
   });
 
   const track = (worker: ServiceWorker) => {

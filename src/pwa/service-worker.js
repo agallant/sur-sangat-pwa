@@ -48,6 +48,8 @@ sw.addEventListener('activate', (/** @type {ExtendableEvent} */ event) => {
 });
 
 sw.addEventListener('message', (/** @type {ExtendableMessageEvent} */ event) => {
+  // Only the app's own pages may ask for a takeover.
+  if (event.origin !== sw.location.origin) return;
   if (event.data && event.data.type === 'SKIP_WAITING') sw.skipWaiting();
 });
 
