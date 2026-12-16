@@ -11,6 +11,8 @@ export interface BeatDisplayProps {
   /** The audio clock, or null before audio starts. */
   now: () => number | null;
   beats: () => readonly BeatEvent[];
+  /** Keeps the beat light steady instead of flashing; the current matra still moves. */
+  reduceMotion?: boolean;
 }
 
 /** "DhaGe", or "S-Dha" when a rest shares the matra (so it doesn't read as one word). */
@@ -30,7 +32,7 @@ function markerLabel(marker: string, first: boolean): string {
  * matra, by laya), driven from the audio clock in an animation frame loop so what you see matches
  * what you hear. Updates the DOM directly: this runs every frame.
  */
-export function BeatDisplay({ theka, laya, showBols, playing, now, beats }: BeatDisplayProps) {
+export function BeatDisplay({ theka, laya, showBols, playing, now, beats, reduceMotion = false }: BeatDisplayProps) {
   const cells = useRef<(HTMLLIElement | null)[]>([]);
   const light = useRef<HTMLSpanElement | null>(null);
   const counter = useRef<HTMLSpanElement | null>(null);
@@ -65,8 +67,8 @@ export function BeatDisplay({ theka, laya, showBols, playing, now, beats }: Beat
         if (beat) {
           const phase = Math.min(0.999, (t - beat.time) / beat.duration);
           const sub = (phase * pulses) % 1;
-          // Each pulse flashes and fades over its first half.
-          const pulse = Math.max(0, 1 - sub * 2);
+          // Each pulse flashes and fades over its first half; with reduced motion the light stays on.
+          const pulse = reduceMotion ? 1 : Math.max(0, 1 - sub * 2);
           show(beat.matra, pulse, beat.cycle);
         }
       }
@@ -77,7 +79,7 @@ export function BeatDisplay({ theka, laya, showBols, playing, now, beats }: Beat
       cancelAnimationFrame(frame);
       show(-1, 0, 0);
     };
-  }, [playing, parsed, pulses]);
+  }, [playing, parsed, pulses, reduceMotion]);
 
   cells.current.length = parsed.matras.length;
   let index = 0;

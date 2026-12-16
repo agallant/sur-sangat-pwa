@@ -27,6 +27,7 @@ interface Voice {
   gain: GainNode;
   bufferHz: number;
   detune: number;
+  start: number;
   end: number;
 }
 
@@ -56,7 +57,8 @@ export class TablaInstrument implements Instrument {
   private dayanHz = 277.18;
   private bayanHz = 103.83;
   private sequencer: TaalSequencer | null = null;
-  private readonly voices: Record<Drum, Voice | null> = { dayan: null, bayan: null };
+  /** Every stroke that is queued or still sounding, per drum, until its source ends. */
+  private readonly voices: Record<Drum, Set<Voice>> = { dayan: new Set(), bayan: new Set() };
   private bank = new Map<StrokeKind, Sample[]>();
   private readonly cache = new Map<string, AudioBuffer>();
   private rerenderTimer: ReturnType<typeof setTimeout> | null = null;
@@ -132,9 +134,12 @@ export class TablaInstrument implements Instrument {
     this.sequencer = null;
     // Drop beats scheduled after the stop, so the display doesn't run on.
     while (this.beats.length > 0 && this.beats[this.beats.length - 1]!.time >= when) this.beats.pop();
-    // Let the drums ring out briefly rather than cutting them.
-    this.damp('dayan', when, 0.12);
-    this.damp('bayan', when, 0.12);
+    for (const drum of ['dayan', 'bayan'] as const) {
+      // Strokes the lookahead already queued for after the stop must not sound.
+      for (const v of this.voices[drum]) if (v.start >= when) this.cancel(drum, v, when);
+      // Let the drums ring out briefly rather than cutting them.
+      this.damp(drum, when, 0.12);
+    }
   }
 
   resync(now: number): void {
@@ -194,38 +199,47 @@ export class TablaInstrument implements Instrument {
     source.connect(gain);
     gain.connect(out);
     const end = time + sample.buffer.duration / source.playbackRate.value;
+    const voice: Voice = { source, gain, bufferHz: sample.hz, detune, start: time, end };
     source.start(time);
     source.onended = () => {
       gain.disconnect();
-      if (this.voices[drum]?.source === source) this.voices[drum] = null;
+      this.voices[drum].delete(voice);
     };
-    this.voices[drum] = isRinging(stroke) ? { source, gain, bufferHz: sample.hz, detune, end } : null;
+    this.voices[drum].add(voice);
   }
 
+  /** Damps every stroke of `drum` that starts before `time`, from `time` on. */
   private damp(drum: Drum, time: number, timeConstant: number): void {
-    const v = this.voices[drum];
-    if (!v || v.end <= time) return;
-    v.gain.gain.cancelScheduledValues(time);
-    v.gain.gain.setTargetAtTime(0, time, timeConstant);
-    const stopAt = time + timeConstant * 8;
-    if (stopAt < v.end) {
-      try {
-        v.source.stop(stopAt);
-      } catch {
-        // A second stop() can throw in some browsers; the gain is already falling to zero.
+    for (const v of this.voices[drum]) {
+      if (v.start >= time || v.end <= time) continue;
+      v.gain.gain.cancelScheduledValues(time);
+      v.gain.gain.setTargetAtTime(0, time, timeConstant);
+      const stopAt = time + timeConstant * 8;
+      if (stopAt < v.end) {
+        stopSource(v.source, stopAt);
+        v.end = stopAt;
       }
-      v.end = stopAt;
     }
-    this.voices[drum] = null;
+  }
+
+  /** Silences a queued stroke before it starts. */
+  private cancel(drum: Drum, v: Voice, when: number): void {
+    v.gain.gain.cancelScheduledValues(0);
+    v.gain.gain.setValueAtTime(0, Math.min(when, v.start));
+    stopSource(v.source, Math.min(when, v.start));
+    v.end = Math.min(v.end, v.start);
+    this.voices[drum].delete(v);
+    v.gain.disconnect();
   }
 
   private retuneRinging(): void {
     if (!this.ctx) return;
     const now = (this.ctx as AudioContext).currentTime;
     for (const drum of ['dayan', 'bayan'] as const) {
-      const v = this.voices[drum];
       const hz = drum === 'dayan' ? this.dayanHz : this.bayanHz;
-      if (v && v.end > now) smoothSet(v.source.playbackRate, (hz / v.bufferHz) * v.detune, now, 0.03);
+      for (const v of this.voices[drum]) {
+        if (v.end > now) smoothSet(v.source.playbackRate, (hz / v.bufferHz) * v.detune, now, 0.03);
+      }
     }
   }
 
@@ -269,7 +283,9 @@ export class TablaInstrument implements Instrument {
         this.remember(w.key, buffer);
       });
     }
-    if (generation !== this.renderGeneration) return;
+    // A newer render started while this one ran: let it decide, unless there is nothing to play
+    // yet. Then this one is published so playback can start (pitch is bridged by playback rate).
+    if (generation !== this.renderGeneration && this.ready) return;
     const bank = new Map<StrokeKind, Sample[]>();
     for (const w of wanted) {
       const buffer = this.cache.get(w.key);
@@ -288,5 +304,13 @@ export class TablaInstrument implements Instrument {
       const oldest = this.cache.keys().next().value as string;
       this.cache.delete(oldest);
     }
+  }
+}
+
+function stopSource(source: AudioBufferSourceNode, when: number): void {
+  try {
+    source.stop(when);
+  } catch {
+    // Some browsers refuse a second stop(); the gain is already at or falling to zero.
   }
 }

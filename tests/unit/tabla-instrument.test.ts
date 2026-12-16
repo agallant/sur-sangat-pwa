@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AudioContextManager } from '../../src/audio/AudioContextManager';
 import { AudioEngine } from '../../src/audio/AudioEngine';
 import { LookaheadClock } from '../../src/audio/scheduling/LookaheadClock';
-import { TablaInstrument } from '../../src/instruments/tabla/TablaInstrument';
+import { TablaInstrument, type StrokeRenderer } from '../../src/instruments/tabla/TablaInstrument';
 import { inlineStrokeRenderer } from '../../src/instruments/tabla/renderer';
 import { renderStroke, strokeDuration, type StrokeKind } from '../../src/instruments/tabla/strokes';
 import { TanpuraInstrument } from '../../src/instruments/tanpura/TanpuraInstrument';
@@ -73,11 +73,11 @@ describe('renderStroke', () => {
   });
 });
 
-async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')!.parsed) {
+async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')!.parsed, renderer: StrokeRenderer = inlineStrokeRenderer()) {
   const ctx = new FakeAudioContext({ sampleRate: SR });
   ctx.state = 'running';
   const ticker = new ManualTicker();
-  const inst = new TablaInstrument(inlineStrokeRenderer(), (c) => new LookaheadClock(() => c.currentTime, ticker, { lookahead: 0.2 }));
+  const inst = new TablaInstrument(renderer, (c) => new LookaheadClock(() => c.currentTime, ticker, { lookahead: 0.2 }));
   inst.setPitch(277, 104);
   inst.setTheka(theka);
   inst.setConfig({ ...DEFAULT_TABLA, ...config });
@@ -193,6 +193,63 @@ describe('TablaInstrument', () => {
     run(2);
     expect(ctx.sources.length).toBe(count);
     expect(inst.recentBeats().every((b) => b.time < ctx.currentTime)).toBe(true);
+  });
+
+  it('cancels strokes that were queued for after the stop', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 });
+    inst.start(0);
+    run(0.4); // the lookahead has queued the strokes due at 0.5 s
+    const queued = ctx.sources.filter((s) => s.startedAt! > ctx.currentTime);
+    expect(queued.length).toBeGreaterThan(0);
+    inst.stop(ctx.currentTime);
+    for (const s of queued) {
+      expect(s.stoppedAt).not.toBeNull();
+      expect(s.stoppedAt!).toBeLessThanOrEqual(s.startedAt!);
+    }
+  });
+
+  it('retunes every stroke still ringing, including closed strokes over an open one', async () => {
+    // Na rings; the Ka on the bayan doesn't touch the dayan; Tun keeps ringing beneath them.
+    const { ctx, inst, run } = await setup({ tempo: 240, variation: 0 }, parseTheka('Tun Na Ge Ge', ['X']));
+    inst.start(0);
+    run(0.3);
+    const live = ctx.sources.filter((s) => s.startedAt! <= ctx.currentTime && (s.stoppedAt === null || s.stoppedAt > ctx.currentTime));
+    expect(live.length).toBeGreaterThan(1);
+    const before = live.map((s) => s.playbackRate.value);
+    inst.setPitch(277 * 2 ** (1 / 12), 104 * 2 ** (1 / 12));
+    live.forEach((s, i) => {
+      expect(s.playbackRate.events.some((e) => e.type === 'target')).toBe(true);
+      expect(s.playbackRate.value / before[i]!).toBeCloseTo(2 ** (1 / 12), 6);
+    });
+  });
+
+  it('can play after attach even if the pitch changed during the first render', async () => {
+    let calls = 0;
+    const inline = inlineStrokeRenderer();
+    const holder: { inst?: TablaInstrument } = {};
+    const slow: StrokeRenderer = {
+      async render(params) {
+        calls++;
+        if (calls === 1) {
+          // The pitch changes while the first render runs, and the re-render outlasts it.
+          holder.inst!.setPitch(290, 108);
+          await new Promise((r) => setTimeout(r, 300));
+        } else {
+          await new Promise((r) => setTimeout(r, 400));
+        }
+        return inline.render(params);
+      },
+      dispose() {},
+    };
+    const ctx = new FakeAudioContext({ sampleRate: SR });
+    ctx.state = 'running';
+    const inst = new TablaInstrument(slow, (c) => new LookaheadClock(() => c.currentTime, new ManualTicker(), { lookahead: 0.2 }));
+    holder.inst = inst;
+    inst.setPitch(277, 104);
+    inst.setTheka(thekaById('t00')!.parsed);
+    inst.setConfig({ ...DEFAULT_TABLA });
+    await inst.attach(ctx as unknown as AudioContext, ctx.createGain() as unknown as AudioNode);
+    expect(inst.ready).toBe(true);
   });
 });
 

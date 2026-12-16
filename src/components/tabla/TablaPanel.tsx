@@ -3,6 +3,7 @@ import { DEFAULT_THEKA_ID, THEKAS, THEKA_GROUPS, thekaById } from '../../music/t
 import { BAYAN_TUNE_LIMIT, teepAvailable, tablaPitch, type TablaConfig } from '../../music/tabla/config';
 import { layaFor } from '../../music/tabla/tempo';
 import { noteLabel } from '../../music/tuning/pitch';
+import { reducedMotion } from '../../services/motion';
 import { settings, updateSettings } from '../../state/store';
 import { Slider } from '../Slider';
 import { Switch } from '../Switch';
@@ -98,6 +99,7 @@ export function TablaPanel() {
       </div>
 
       <BeatDisplay
+        reduceMotion={reducedMotion.value}
         theka={theka}
         laya={laya}
         showBols={t.showBols}
