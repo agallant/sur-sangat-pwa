@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LookaheadClock } from '../../src/audio/scheduling/LookaheadClock';
 import { TanpuraInstrument } from '../../src/instruments/tanpura/TanpuraInstrument';
-import { InlineRenderer, type StringRenderer } from '../../src/instruments/tanpura/renderer';
-import { renderTanpuraString } from '../../src/instruments/tanpura/synth';
+import { InlineRenderer, runSliced, type StringRenderer } from '../../src/instruments/tanpura/renderer';
+import { renderTanpuraString, tanpuraStringSteps } from '../../src/instruments/tanpura/synth';
 import { DEFAULT_TANPURA, type TanpuraConfig } from '../../src/music/tanpura/config';
-import { FakeAudioContext, type FakeBufferSource } from '../fakes/fakeAudioContext';
+import { FakeAudioContext, type FakeBufferSource, type FakeGain } from '../fakes/fakeAudioContext';
 import { ManualTicker } from '../fakes/manualTicker';
 
 async function setup(config: Partial<TanpuraConfig> = {}, sa = 200, renderer: StringRenderer = new InlineRenderer()) {
@@ -41,6 +41,20 @@ describe('renderTanpuraString', () => {
     expect(peak).toBeCloseTo(0.9, 5);
     expect(a[0]).toBe(0); // starts from silence (no click)
     expect(Math.abs(a[a.length - 1]!)).toBeLessThan(1e-3); // ends in silence
+  });
+
+  it('renders the same samples in steps, pausing many times along a long string', async () => {
+    const p = { hz: 140, sampleRate: 48000, duration: 2, jawari: 0.6, seed: 3 };
+    const steps = tanpuraStringSteps(p);
+    let pauses = 0;
+    let r = steps.next();
+    while (!r.done) {
+      pauses++;
+      r = steps.next();
+    }
+    expect(pauses).toBeGreaterThan(10); // 96 000 samples: a pause every 8192
+    expect(r.value).toEqual(renderTanpuraString(p));
+    expect(await runSliced(tanpuraStringSteps(p), 0)).toEqual(renderTanpuraString(p));
   });
 
   it('differs between seeds (natural variation between the two Sa strings)', () => {
@@ -152,6 +166,23 @@ describe('TanpuraInstrument', () => {
     const before = live.map((s) => s.playbackRate.value);
     inst.setPitch(200 * 2 ** (100 / 1200));
     live.forEach((s, i) => expect(s.playbackRate.value / before[i]!).toBeCloseTo(2 ** (100 / 1200), 3));
+  });
+
+  it('keeps the stop fade of a ringing string inside its remaining lifetime', async () => {
+    // Voice A at 0; B queued for 0.4 has already scheduled A's quick damping and earlier stop.
+    const { inst, run, ctx } = await setup({ style: 'custom', customPattern: [{ string: 1, counts: 1 }], speed: 150 });
+    inst.start(0);
+    run(0.3);
+    const a = ctx.sources[0] as FakeBufferSource;
+    const deadline = a.stoppedAt!;
+    expect(deadline).toBeLessThan(1);
+    const stopAt = ctx.currentTime;
+    inst.stop(stopAt);
+    const fade = (a.connections[0] as FakeGain).gain.events.filter((e) => e.type === 'target').at(-1)!;
+    expect(fade.time).toBeCloseTo(stopAt, 9);
+    // The fade reaches silence (8 time constants) before the source stops.
+    expect(stopAt + fade.extra! * 8).toBeLessThanOrEqual(a.stoppedAt! + 1e-9);
+    expect(a.stoppedAt!).toBeLessThanOrEqual(deadline + 1e-9);
   });
 
   it('cancels plucks that were queued for after the stop', async () => {

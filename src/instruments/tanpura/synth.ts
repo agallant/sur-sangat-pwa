@@ -43,6 +43,8 @@ export function rng(seed: number): () => number {
 const MAX_HARMONICS = 48;
 const MAX_PARTIAL_HZ = 9000;
 const BLOCK = 64;
+/** Blocks between pauses in `tanpuraStringSteps`: about 8k samples, 2–3 ms of work on a laptop. */
+const BLOCKS_PER_STEP = 128;
 
 /** Broad gourd/plate resonances, as a gain multiplier at frequency f. */
 function bodyResponse(f: number): number {
@@ -53,7 +55,24 @@ function bodyResponse(f: number): number {
   return (0.55 + 0.9 * Math.exp(-(l1 * l1) / 0.25) + 0.55 * Math.exp(-(l2 * l2) / 0.35) + 0.35 * Math.exp(-(l3 * l3) / 0.2)) * rolloff;
 }
 
+/** Renders one string in one go (in the worker, and in tests). */
 export function renderTanpuraString(p: StringRenderParams): Float32Array {
+  return drain(tanpuraStringSteps(p));
+}
+
+/** Runs a stepped render to the end. */
+export function drain<T>(steps: Generator<void, T>): T {
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/**
+ * The same render, pausing every few thousand samples, so a main-thread caller can yield to the
+ * page between steps instead of blocking for the whole string.
+ */
+export function* tanpuraStringSteps(p: StringRenderParams): Generator<void, Float32Array> {
   const sr = p.sampleRate;
   const n = Math.max(1, Math.floor(p.duration * sr));
   const out = new Float32Array(n);
@@ -104,7 +123,8 @@ export function renderTanpuraString(p: StringRenderParams): Float32Array {
   const ampStart = new Float64Array(count);
   const ampEnd = new Float64Array(count);
 
-  for (let b = 0; b < n; b += BLOCK) {
+  for (let b = 0, block = 0; b < n; b += BLOCK, block++) {
+    if (block > 0 && block % BLOCKS_PER_STEP === 0) yield;
     const len = Math.min(BLOCK, n - b);
     const t0 = b / sr;
     const t1 = (b + len) / sr;

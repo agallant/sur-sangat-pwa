@@ -1,4 +1,4 @@
-import { renderTanpuraString, type StringRenderParams } from './synth';
+import { tanpuraStringSteps, type StringRenderParams } from './synth';
 
 /** Turns render parameters into sample data. Swappable: worker, main thread, or recordings. */
 export interface StringRenderer {
@@ -11,18 +11,33 @@ export function yieldToMain(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/** Longest stretch of main-thread synthesis between yields, in ms. */
+export const INLINE_SLICE_MS = 8;
+
+const clock = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+/** Runs a stepped render, yielding to the page whenever a slice of about `sliceMs` is used up. */
+export async function runSliced<T>(steps: Generator<void, T>, sliceMs = INLINE_SLICE_MS): Promise<T> {
+  let start = clock();
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+    if (clock() - start >= sliceMs) {
+      await yieldToMain();
+      start = clock();
+    }
+  }
+}
+
 /**
- * Renders on the calling thread. Used in tests and as a fallback when workers fail. Yields between
- * strings, so the page stays responsive (one string takes tens of milliseconds) instead of
- * freezing for the whole batch.
+ * Renders on the calling thread. Used in tests and as a fallback when workers fail. Synthesis is
+ * time-sliced (see `tanpuraStringSteps`), so no task blocks input or painting for more than about
+ * `INLINE_SLICE_MS` plus one step.
  */
 export class InlineRenderer implements StringRenderer {
   async render(params: StringRenderParams[]): Promise<Float32Array[]> {
     const out: Float32Array[] = [];
-    for (const p of params) {
-      await yieldToMain();
-      out.push(renderTanpuraString(p));
-    }
+    for (const p of params) out.push(await runSliced(tanpuraStringSteps(p)));
     return out;
   }
   dispose(): void {}

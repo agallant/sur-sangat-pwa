@@ -32,14 +32,16 @@ const STRING_NAMES = ['1st string', '2nd string (Sa)', '3rd string (Sa)', '4th s
 
 function PatternEditor({ steps }: { steps: PluckStep[] }) {
   const problem = useSignal('');
-  const set = (next: PluckStep[]) => {
+  /** Saves the pattern, or refuses it (returning false) when it would leave only rests. */
+  const set = (next: PluckStep[]): boolean => {
     // A pattern of only rests would be replaced by the default on save: keep the player's steps.
     if (!next.some((s) => s.string !== null)) {
       problem.value = 'A pattern needs at least one plucked string, so that change was not made.';
-      return;
+      return false;
     }
     problem.value = '';
     update(() => ({ customPattern: next }));
+    return true;
   };
   return (
     <div class="pattern">
@@ -64,8 +66,11 @@ function PatternEditor({ steps }: { steps: PluckStep[] }) {
               class="select"
               value={step.string === null ? 'rest' : String(step.string)}
               onChange={(e) => {
-                const v = (e.currentTarget as HTMLSelectElement).value;
-                set(steps.map((s, j) => (j === i ? { ...s, string: v === 'rest' ? null : Number(v) } : s)));
+                const select = e.currentTarget as HTMLSelectElement;
+                const v = select.value;
+                const ok = set(steps.map((s, j) => (j === i ? { ...s, string: v === 'rest' ? null : Number(v) } : s)));
+                // Refused: nothing re-renders (the pattern didn't change), so put the choice back.
+                if (!ok) select.value = step.string === null ? 'rest' : String(step.string);
               }}
             >
               {STRING_NAMES.map((name, s) => (
