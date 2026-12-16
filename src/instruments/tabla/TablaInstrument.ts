@@ -1,0 +1,292 @@
+import { smoothSet, volumeToGain } from '../../audio/gain';
+import type { OfflineRenderer } from '../../audio/render/OfflineRenderer';
+import type { LookaheadClock, ScheduleTask } from '../../audio/scheduling/LookaheadClock';
+import type { Instrument } from '../../audio/types';
+import { BAYAN_STROKES, DAYAN_STROKES } from '../../music/tabla/bols';
+import { DEFAULT_TABLA, type TablaConfig } from '../../music/tabla/config';
+import type { ParsedTheka } from '../../music/tabla/notation';
+import { TaalSequencer, type BeatEvent, type StrokeEvent } from '../../music/tabla/sequencer';
+import { rng } from '../tanpura/synth';
+import { isRinging, type StrokeKind, type StrokeRenderParams } from './strokes';
+
+/** Variants rendered per stroke; the player picks among them so repeats differ. */
+export const STROKE_VARIANTS = 3;
+const RERENDER_DELAY_MS = 250;
+const MAX_CACHED_BUFFERS = 64;
+const BEAT_LOG = 64;
+/** How quickly a new stroke damps the same drum: closed strokes stop it almost at once. */
+const DAMP_OPEN = 0.035;
+const DAMP_CLOSED = 0.008;
+/** Most a stroke is played late at full variation (humanized timing). */
+const MAX_JITTER_S = 0.006;
+
+type Drum = 'dayan' | 'bayan';
+
+interface Voice {
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+  bufferHz: number;
+  detune: number;
+  end: number;
+}
+
+interface Sample {
+  buffer: AudioBuffer;
+  hz: number;
+}
+
+export type StrokeRenderer = OfflineRenderer<StrokeRenderParams>;
+
+/**
+ * The tabla: a TaalSequencer drives synthesized dayan and bayan strokes (see strokes.ts) through
+ * separate gains, so each drum has its own level. A stroke damps the same drum's ringing (a closed
+ * stroke almost at once), as the hand does on a real tabla. Tempo and theka changes take effect
+ * while playing, within one scheduling window, without restarting.
+ */
+export class TablaInstrument implements Instrument {
+  readonly id = 'tabla';
+  readonly label = 'Tabla';
+
+  private ctx: BaseAudioContext | null = null;
+  private clock: LookaheadClock | null = null;
+  private dayanGain: GainNode | null = null;
+  private bayanGain: GainNode | null = null;
+  private config: TablaConfig = DEFAULT_TABLA;
+  private theka: ParsedTheka | null = null;
+  private dayanHz = 277.18;
+  private bayanHz = 103.83;
+  private sequencer: TaalSequencer | null = null;
+  private readonly voices: Record<Drum, Voice | null> = { dayan: null, bayan: null };
+  private bank = new Map<StrokeKind, Sample[]>();
+  private readonly cache = new Map<string, AudioBuffer>();
+  private rerenderTimer: ReturnType<typeof setTimeout> | null = null;
+  private renderGeneration = 0;
+  private readonly random = rng(0x7ab1a);
+  private readonly beats: BeatEvent[] = [];
+  private isPlaying = false;
+  private readonly task: ScheduleTask = (until, now) => this.schedule(until, now);
+
+  constructor(
+    private readonly renderer: StrokeRenderer,
+    private readonly makeClock: (ctx: BaseAudioContext) => LookaheadClock,
+  ) {}
+
+  get playing(): boolean {
+    return this.isPlaying;
+  }
+
+  get ready(): boolean {
+    return this.bank.size > 0;
+  }
+
+  get tempo(): number {
+    return this.sequencer?.currentTempo ?? this.config.tempo;
+  }
+
+  async attach(ctx: BaseAudioContext, output: AudioNode): Promise<void> {
+    this.ctx = ctx;
+    this.clock = this.makeClock(ctx);
+    this.dayanGain = ctx.createGain();
+    this.bayanGain = ctx.createGain();
+    this.dayanGain.connect(output);
+    this.bayanGain.connect(output);
+    this.applyMix();
+    await this.renderBank();
+  }
+
+  /** Sets the drums' pitches (see `tablaPitch`). */
+  setPitch(dayanHz: number, bayanHz: number): void {
+    if (!(dayanHz > 0) || !(bayanHz > 0)) return;
+    if (dayanHz === this.dayanHz && bayanHz === this.bayanHz) return;
+    this.dayanHz = dayanHz;
+    this.bayanHz = bayanHz;
+    this.retuneRinging();
+    this.scheduleRerender();
+  }
+
+  setTheka(theka: ParsedTheka): void {
+    if (theka === this.theka) return;
+    this.theka = theka;
+    this.sequencer?.setTheka(theka);
+  }
+
+  setConfig(config: TablaConfig): void {
+    this.config = config;
+    if (!this.ctx) return;
+    this.applyMix();
+    this.sequencer?.setTempo(config.tempo, (this.ctx as AudioContext).currentTime);
+  }
+
+  start(when: number): void {
+    if (!this.ctx || !this.clock || !this.theka || this.isPlaying) return;
+    this.isPlaying = true;
+    this.beats.length = 0;
+    this.sequencer = new TaalSequencer(this.theka, this.config.tempo, when);
+    this.clock.add(this.task);
+  }
+
+  stop(when: number): void {
+    if (!this.isPlaying) return;
+    this.isPlaying = false;
+    this.clock?.remove(this.task);
+    this.sequencer = null;
+    // Drop beats scheduled after the stop, so the display doesn't run on.
+    while (this.beats.length > 0 && this.beats[this.beats.length - 1]!.time >= when) this.beats.pop();
+    // Let the drums ring out briefly rather than cutting them.
+    this.damp('dayan', when, 0.12);
+    this.damp('bayan', when, 0.12);
+  }
+
+  resync(now: number): void {
+    this.beats.length = 0;
+    this.sequencer?.reset(now + 0.05);
+  }
+
+  /** Recent matra starts (some a little in the future), oldest first. */
+  recentBeats(): readonly BeatEvent[] {
+    return this.beats;
+  }
+
+  dispose(): void {
+    this.stop(this.ctx ? (this.ctx as AudioContext).currentTime : 0);
+    if (this.rerenderTimer) clearTimeout(this.rerenderTimer);
+    this.renderer.dispose();
+    this.cache.clear();
+  }
+
+  // ---------------------------------------------------------------------------------------------
+
+  private schedule(until: number, now: number): void {
+    if (!this.sequencer) return;
+    const { strokes, beats } = this.sequencer.advance(until);
+    for (const b of beats) {
+      this.beats.push(b);
+      if (this.beats.length > BEAT_LOG) this.beats.shift();
+    }
+    for (const s of strokes) this.play(s, now);
+  }
+
+  private play(ev: StrokeEvent, now: number): void {
+    const v = this.config.variation / 100;
+    // Natural variation: a few ms late at most (never early, never before now), level and pitch.
+    const time = Math.max(ev.time + this.random() * v * MAX_JITTER_S, now);
+    const level = ev.velocity * (1 + (this.random() * 2 - 1) * 0.12 * v);
+    if (ev.dayan) this.strike('dayan', ev.dayan, time, level, v);
+    if (ev.bayan) this.strike('bayan', ev.bayan, time, level, v);
+  }
+
+  private strike(drum: Drum, stroke: StrokeKind, time: number, level: number, variation: number): void {
+    const ctx = this.ctx!;
+    const samples = this.bank.get(stroke);
+    const out = drum === 'dayan' ? this.dayanGain : this.bayanGain;
+    if (!samples || samples.length === 0 || !out) return;
+    const sample = samples[Math.floor(this.random() * samples.length)]!;
+    const targetHz = drum === 'dayan' ? this.dayanHz : this.bayanHz;
+    const detune = 2 ** (((this.random() * 2 - 1) * 4 * variation) / 1200);
+
+    this.damp(drum, time, isRinging(stroke) ? DAMP_OPEN : DAMP_CLOSED);
+
+    const source = ctx.createBufferSource();
+    source.buffer = sample.buffer;
+    source.playbackRate.value = (targetHz / sample.hz) * detune;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(Math.max(0, Math.min(1.2, level)), time);
+    source.connect(gain);
+    gain.connect(out);
+    const end = time + sample.buffer.duration / source.playbackRate.value;
+    source.start(time);
+    source.onended = () => {
+      gain.disconnect();
+      if (this.voices[drum]?.source === source) this.voices[drum] = null;
+    };
+    this.voices[drum] = isRinging(stroke) ? { source, gain, bufferHz: sample.hz, detune, end } : null;
+  }
+
+  private damp(drum: Drum, time: number, timeConstant: number): void {
+    const v = this.voices[drum];
+    if (!v || v.end <= time) return;
+    v.gain.gain.cancelScheduledValues(time);
+    v.gain.gain.setTargetAtTime(0, time, timeConstant);
+    const stopAt = time + timeConstant * 8;
+    if (stopAt < v.end) {
+      try {
+        v.source.stop(stopAt);
+      } catch {
+        // A second stop() can throw in some browsers; the gain is already falling to zero.
+      }
+      v.end = stopAt;
+    }
+    this.voices[drum] = null;
+  }
+
+  private retuneRinging(): void {
+    if (!this.ctx) return;
+    const now = (this.ctx as AudioContext).currentTime;
+    for (const drum of ['dayan', 'bayan'] as const) {
+      const v = this.voices[drum];
+      const hz = drum === 'dayan' ? this.dayanHz : this.bayanHz;
+      if (v && v.end > now) smoothSet(v.source.playbackRate, (hz / v.bufferHz) * v.detune, now, 0.03);
+    }
+  }
+
+  private applyMix(): void {
+    if (!this.ctx || !this.dayanGain || !this.bayanGain) return;
+    const now = (this.ctx as AudioContext).currentTime;
+    smoothSet(this.dayanGain.gain, volumeToGain(this.config.dayan), now);
+    smoothSet(this.bayanGain.gain, volumeToGain(this.config.bayan), now);
+  }
+
+  private scheduleRerender(): void {
+    if (!this.ctx) return;
+    if (this.rerenderTimer) clearTimeout(this.rerenderTimer);
+    this.rerenderTimer = setTimeout(() => {
+      this.rerenderTimer = null;
+      void this.renderBank();
+    }, RERENDER_DELAY_MS);
+  }
+
+  /** Renders every stroke variant at the current pitches (reusing cached ones). */
+  private async renderBank(): Promise<void> {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const generation = ++this.renderGeneration;
+    const wanted: { stroke: StrokeKind; hz: number; variant: number; key: string }[] = [];
+    for (const stroke of DAYAN_STROKES) {
+      for (let v = 0; v < STROKE_VARIANTS; v++) wanted.push({ stroke, hz: this.dayanHz, variant: v, key: `${stroke}:${this.dayanHz.toFixed(2)}:${v}` });
+    }
+    for (const stroke of BAYAN_STROKES) {
+      for (let v = 0; v < STROKE_VARIANTS; v++) wanted.push({ stroke, hz: this.bayanHz, variant: v, key: `${stroke}:${this.bayanHz.toFixed(2)}:${v}` });
+    }
+    const missing = wanted.filter((w) => !this.cache.has(w.key));
+    if (missing.length > 0) {
+      const data = await this.renderer.render(
+        missing.map((w) => ({ stroke: w.stroke, hz: w.hz, sampleRate: ctx.sampleRate, seed: 101 + w.variant * 7919 + w.stroke.charCodeAt(0) * 31 })),
+      );
+      missing.forEach((w, i) => {
+        const samples = data[i]!;
+        const buffer = ctx.createBuffer(1, samples.length, ctx.sampleRate);
+        buffer.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
+        this.remember(w.key, buffer);
+      });
+    }
+    if (generation !== this.renderGeneration) return;
+    const bank = new Map<StrokeKind, Sample[]>();
+    for (const w of wanted) {
+      const buffer = this.cache.get(w.key);
+      if (!buffer) continue;
+      const list = bank.get(w.stroke) ?? [];
+      list.push({ buffer, hz: w.hz });
+      bank.set(w.stroke, list);
+    }
+    this.bank = bank;
+  }
+
+  private remember(key: string, buffer: AudioBuffer): void {
+    this.cache.delete(key);
+    this.cache.set(key, buffer);
+    while (this.cache.size > MAX_CACHED_BUFFERS) {
+      const oldest = this.cache.keys().next().value as string;
+      this.cache.delete(oldest);
+    }
+  }
+}

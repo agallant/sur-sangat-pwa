@@ -3,16 +3,18 @@ export interface SwitchProps {
   description?: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
+  disabled?: boolean;
 }
 
 /** An on/off setting with a full-width tap target. */
-export function Switch({ label, description, checked, onChange }: SwitchProps) {
+export function Switch({ label, description, checked, onChange, disabled }: SwitchProps) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       class="switch"
+      disabled={disabled}
       onClick={() => onChange(!checked)}
     >
       <span class="switch__text">

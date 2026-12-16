@@ -1,0 +1,121 @@
+import { useEffect, useRef } from 'preact/hooks';
+import type { Theka } from '../../music/tabla/catalog';
+import type { BeatEvent } from '../../music/tabla/sequencer';
+import { LAYA_PULSES, type Laya } from '../../music/tabla/tempo';
+
+export interface BeatDisplayProps {
+  theka: Theka;
+  laya: Laya;
+  showBols: boolean;
+  playing: boolean;
+  /** The audio clock, or null before audio starts. */
+  now: () => number | null;
+  beats: () => readonly BeatEvent[];
+}
+
+/** "DhaGe", or "S-Dha" when a rest shares the matra (so it doesn't read as one word). */
+function matraText(bols: string[]): string {
+  return bols.length > 1 && bols.includes('S') ? bols.join('-') : bols.join('');
+}
+
+function markerLabel(marker: string, first: boolean): string {
+  if (first) return marker === '0' ? 'Sam (khali)' : 'Sam';
+  if (marker === '0') return 'Khali';
+  return `Tali ${marker}`;
+}
+
+/**
+ * The cycle: every matra in its vibhag, with sam, tali and khali marked and the bols underneath.
+ * While playing, the current matra lights up and the beat light pulses (8, 4, 2 or 1 times per
+ * matra, by laya), driven from the audio clock in an animation frame loop so what you see matches
+ * what you hear. Updates the DOM directly: this runs every frame.
+ */
+export function BeatDisplay({ theka, laya, showBols, playing, now, beats }: BeatDisplayProps) {
+  const cells = useRef<(HTMLLIElement | null)[]>([]);
+  const light = useRef<HTMLSpanElement | null>(null);
+  const counter = useRef<HTMLSpanElement | null>(null);
+  const pulses = LAYA_PULSES[laya];
+  const { parsed } = theka;
+
+  useEffect(() => {
+    let current = -1;
+    const show = (matra: number, pulse: number, cycle: number) => {
+      if (matra !== current) {
+        cells.current[current]?.classList.remove('is-current');
+        cells.current[matra]?.classList.add('is-current');
+        current = matra;
+      }
+      light.current?.style.setProperty('--pulse', pulse.toFixed(3));
+      light.current?.classList.toggle('is-sam', matra === 0 && pulse > 0);
+      if (counter.current) counter.current.textContent = matra < 0 ? '—' : `${matra + 1} / ${parsed.matras.length}${cycle > 0 ? ` · cycle ${cycle + 1}` : ''}`;
+    };
+    if (!playing) {
+      show(-1, 0, 0);
+      return;
+    }
+    let frame = 0;
+    const loop = () => {
+      const t = now();
+      if (t !== null) {
+        let beat: BeatEvent | null = null;
+        for (const b of beats()) {
+          if (b.time <= t) beat = b;
+          else break;
+        }
+        if (beat) {
+          const phase = Math.min(0.999, (t - beat.time) / beat.duration);
+          const sub = (phase * pulses) % 1;
+          // Each pulse flashes and fades over its first half.
+          const pulse = Math.max(0, 1 - sub * 2);
+          show(beat.matra, pulse, beat.cycle);
+        }
+      }
+      frame = requestAnimationFrame(loop);
+    };
+    frame = requestAnimationFrame(loop);
+    return () => {
+      cancelAnimationFrame(frame);
+      show(-1, 0, 0);
+    };
+  }, [playing, parsed, pulses]);
+
+  cells.current.length = parsed.matras.length;
+  let index = 0;
+  return (
+    <div class="beats">
+      <div class="beats__status" aria-hidden="true">
+        <span class="beats__light" ref={light} />
+        <span class="beats__counter" ref={counter}>
+          —
+        </span>
+      </div>
+      <ol class="beats__vibhags" aria-label={`${theka.taal}: ${parsed.matras.length} matras in ${parsed.vibhags.map((v) => v.matras.length).join(' + ')}`}>
+        {parsed.vibhags.map((v, vi) => (
+          <li key={vi} class={`vibhag vibhag--${v.marker === '0' ? 'khali' : vi === 0 ? 'sam' : 'tali'}`}>
+            <span class="vibhag__marker" title={markerLabel(v.marker, vi === 0)}>
+              <span aria-hidden="true">{vi === 0 && v.marker === 'X' ? 'X' : v.marker}</span>
+              <span class="visually-hidden">{markerLabel(v.marker, vi === 0)}</span>
+            </span>
+            <ol class="vibhag__matras">
+              {v.matras.map((m) => {
+                const i = index++;
+                return (
+                  <li
+                    key={i}
+                    class="matra"
+                    ref={(el) => {
+                      cells.current[i] = el;
+                    }}
+                  >
+                    <span class="matra__num">{i + 1}</span>
+                    {showBols && <span class="matra__bols">{matraText(m.bols.map((b) => b.bol ?? 'S'))}</span>}
+                  </li>
+                );
+              })}
+            </ol>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}

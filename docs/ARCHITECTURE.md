@@ -17,7 +17,7 @@ AudioEngine (src/audio/AudioEngine.ts)   lifecycle: start/stop per instrument, m
   ├─ AudioMixer            channel per instrument → master → limiter → speakers
   └─ Instruments           implement `Instrument` (src/audio/types.ts)
        ├─ Tanpura          4 strings, pluck pattern, tuning
-       └─ Tabla            RhythmScheduler + taal library + strokes  (next)
+       └─ Tabla            TaalSequencer + theka library + synthesized strokes
 Music logic (src/music)  pure TypeScript: pitch maths, taal cycles, pluck sequences. No DOM,
                           no Web Audio, fully unit-tested.
 ```
@@ -44,6 +44,25 @@ Music logic (src/music)  pure TypeScript: pitch maths, taal cycles, pluck sequen
   can replace them later without touching the schedulers or the UI.
 - Settings have one sanitizer per section, so stored data from older versions (or a hand-edited
   backup) always loads.
+
+## Tabla
+
+- **Rhythm** (`src/music/tabla`, no audio code): `notation.ts` parses theka text into vibhags,
+  matras and bols; `bols.ts` maps each bol to dayan and bayan strokes; `TaalSequencer` turns a
+  theka and tempo into timed strokes. Times come from an anchor by multiplication, so there is
+  no drift over hours; a tempo change re-anchors at the current position (no restart, no jump);
+  a theka change starts the new theka from sam at the next matra. Laya thresholds are settings
+  (`tempo.ts`).
+- **Sound** (`src/instruments/tabla`): strokes are synthesized offline in a worker from modal
+  models (the dayan's near-harmonic 1:2:3:4:5 modes, closed-stroke damping, the bayan's settling
+  pitch), three seeded variants each. `TablaInstrument` plays them through separate dayan and
+  bayan gains; a new stroke damps the same drum's ringing. Natural variation adds a few ms of
+  lateness (never early), level and pitch differences. Pitch changes glide ringing strokes and
+  re-render in the background.
+- **Display**: `BeatDisplay` reads the scheduled matra starts against `AudioContext.currentTime`
+  in an animation frame loop, so the highlighted matra and the beat light match what is heard.
+- **Library**: 60 entries, see [TAALS.md](TAALS.md) for sources and which are original practice
+  patterns.
 
 ## Offline and updates
 

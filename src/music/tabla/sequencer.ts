@@ -1,0 +1,196 @@
+/**
+ * Turns a theka and a tempo into timed strokes: the rhythm engine, free of any audio or UI code so
+ * it can be tested on its own.
+ *
+ * Every stroke time is computed from an anchor (a time and a position in the cycle) by
+ * multiplication, never by adding up intervals, so there is no rounding drift however long it
+ * plays. A tempo change moves the anchor to the current position and carries on from there: the
+ * beat never jumps or restarts. A theka change waits for the next matra and starts the new theka
+ * from its sam.
+ */
+
+import { resolveStrokes, type BayanStroke, type DayanStroke } from './bols';
+import type { Emphasis, ParsedTheka, VibhagMarker } from './notation';
+import { clampTempo } from './tempo';
+
+export interface StrokeEvent {
+  time: number;
+  /** Matra within the cycle (0 = sam). */
+  matra: number;
+  /** Which bol of the matra (0 = on the beat). */
+  sub: number;
+  cycle: number;
+  bol: string;
+  dayan: DayanStroke | null;
+  bayan: BayanStroke | null;
+  /** 0–1, before natural variation. */
+  velocity: number;
+}
+
+export interface BeatEvent {
+  time: number;
+  matra: number;
+  cycle: number;
+  /** The marker if this matra starts a vibhag (X, 0, tali number), else null. */
+  marker: VibhagMarker | null;
+  /** Seconds this matra lasts at the tempo it was scheduled with. */
+  duration: number;
+  /** Bols of the matra, for display (rests as "S"). */
+  bols: string[];
+}
+
+export interface SequencerOutput {
+  strokes: StrokeEvent[];
+  beats: BeatEvent[];
+}
+
+/** Relative level of each kind of stroke; sam is played a little stronger, fillers softer. */
+const LEVEL = {
+  base: 0.78,
+  sam: 1,
+  vibhag: 0.86,
+  filler: 0.8,
+  accent: 1.22,
+  soft: 0.55,
+} as const;
+
+const EMPHASIS: Record<Emphasis, number> = { accent: LEVEL.accent, normal: 1, soft: LEVEL.soft };
+
+export class TaalSequencer {
+  private theka: ParsedTheka;
+  private pending: ParsedTheka | null = null;
+  private tempo: number;
+  /** Anchor: at `anchorTime` the sequence was at fractional beat `anchorBeat`. */
+  private anchorTime: number;
+  private anchorBeat = 0;
+  /** Next slot to schedule: global beat count, matra within the cycle, bol within the matra. */
+  private beat = 0;
+  private matra = 0;
+  private sub = 0;
+  private cycle = 0;
+  private lastTime: number;
+
+  constructor(theka: ParsedTheka, tempo: number, startTime: number) {
+    this.theka = theka;
+    this.tempo = clampTempo(tempo);
+    this.anchorTime = startTime;
+    this.lastTime = startTime;
+  }
+
+  get currentTempo(): number {
+    return this.tempo;
+  }
+
+  get currentTheka(): ParsedTheka {
+    return this.theka;
+  }
+
+  /** Time of a (fractional) global beat position at the current tempo. */
+  private timeOf(position: number): number {
+    return this.anchorTime + ((position - this.anchorBeat) * 60) / this.tempo;
+  }
+
+  /** Fractional global beat position at `time`, at the current tempo. */
+  private positionAt(time: number): number {
+    return this.anchorBeat + ((time - this.anchorTime) * this.tempo) / 60;
+  }
+
+  /** Changes the tempo from `now` on (strokes already scheduled keep their times). */
+  setTempo(tempo: number, now: number): void {
+    const next = clampTempo(tempo);
+    if (next === this.tempo) return;
+    const t = Math.max(now, this.lastTime);
+    const position = this.positionAt(t);
+    this.anchorTime = t;
+    this.anchorBeat = position;
+    this.tempo = next;
+  }
+
+  /** Switches theka at the next matra that hasn't been scheduled, starting from its sam. */
+  setTheka(theka: ParsedTheka): void {
+    if (theka === this.theka) return;
+    this.pending = theka;
+  }
+
+  /** Starts again from sam at `time`. */
+  reset(time: number): void {
+    if (this.pending) {
+      this.theka = this.pending;
+      this.pending = null;
+    }
+    this.anchorTime = time;
+    this.anchorBeat = 0;
+    this.beat = 0;
+    this.matra = 0;
+    this.sub = 0;
+    this.cycle = 0;
+    this.lastTime = time;
+  }
+
+  /** Everything due before `until`, in order. */
+  advance(until: number): SequencerOutput {
+    const strokes: StrokeEvent[] = [];
+    const beats: BeatEvent[] = [];
+    for (;;) {
+      if (this.sub === 0 && this.pending) {
+        this.theka = this.pending;
+        this.pending = null;
+        this.matra = 0;
+        this.cycle += 1;
+      }
+      const m = this.theka.matras[this.matra]!;
+      const n = m.bols.length;
+      const time = this.timeOf(this.beat + this.sub / n);
+      if (time >= until) break;
+      this.lastTime = time;
+
+      if (this.sub === 0) {
+        const vibhag = this.theka.vibhagStarts.indexOf(this.matra);
+        beats.push({
+          time,
+          matra: this.matra,
+          cycle: this.cycle,
+          marker: vibhag >= 0 ? this.theka.vibhags[vibhag]!.marker : null,
+          duration: 60 / this.tempo,
+          bols: m.bols.map((b) => b.bol ?? 'S'),
+        });
+      }
+
+      const notated = m.bols[this.sub]!;
+      if (notated.bol !== null) {
+        const names = m.bols.map((b) => b.bol);
+        const { dayan, bayan } = resolveStrokes(names, this.sub);
+        strokes.push({
+          time,
+          matra: this.matra,
+          sub: this.sub,
+          cycle: this.cycle,
+          bol: notated.bol,
+          dayan,
+          bayan,
+          velocity: this.velocity(this.matra, this.sub, notated.emphasis),
+        });
+      }
+
+      this.sub += 1;
+      if (this.sub >= n) {
+        this.sub = 0;
+        this.beat += 1;
+        this.matra += 1;
+        if (this.matra >= this.theka.matras.length) {
+          this.matra = 0;
+          this.cycle += 1;
+        }
+      }
+    }
+    return { strokes, beats };
+  }
+
+  private velocity(matra: number, sub: number, emphasis: Emphasis): number {
+    let v: number = LEVEL.base;
+    if (sub > 0) v *= LEVEL.filler;
+    else if (matra === 0) v = LEVEL.sam;
+    else if (this.theka.vibhagStarts.includes(matra)) v = LEVEL.vibhag;
+    return Math.min(1, v * EMPHASIS[emphasis]);
+  }
+}
