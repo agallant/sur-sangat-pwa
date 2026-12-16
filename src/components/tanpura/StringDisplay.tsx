@@ -9,6 +9,8 @@ export interface StringDisplayProps {
   /** The audio clock, or null before audio starts. */
   now: () => number | null;
   plucks: () => readonly TanpuraPluck[];
+  /** Reduced motion: a plucked string lights steadily instead of glowing and fading. */
+  reduceMotion: boolean;
 }
 
 /**
@@ -16,8 +18,8 @@ export interface StringDisplayProps {
  * an animation frame loop, not from timers, so the light matches what you hear). Updates the DOM
  * directly instead of re-rendering through Preact: this runs 60+ times a second.
  */
-export function StringDisplay({ tunings, levels, playing, now, plucks }: StringDisplayProps) {
-  const refs = useRef<(HTMLDivElement | null)[]>([]);
+export function StringDisplay({ tunings, levels, playing, now, plucks, reduceMotion }: StringDisplayProps) {
+  const refs = useRef<(HTMLLIElement | null)[]>([]);
 
   useEffect(() => {
     if (!playing) {
@@ -33,7 +35,8 @@ export function StringDisplay({ tunings, levels, playing, now, plucks }: StringD
         refs.current.forEach((el, i) => {
           if (!el) return;
           const age = t - last[i]!;
-          const glow = age >= 0 && Number.isFinite(age) ? Math.max(0, 1 - age / 1.2) : 0;
+          const sounding = age >= 0 && Number.isFinite(age);
+          const glow = !sounding ? 0 : reduceMotion ? (age < 1.2 ? 1 : 0) : Math.max(0, 1 - age / 1.2);
           el.style.setProperty('--glow', glow.toFixed(3));
         });
       }
@@ -41,12 +44,12 @@ export function StringDisplay({ tunings, levels, playing, now, plucks }: StringD
     };
     frame = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(frame);
-  }, [playing, tunings.length]);
+  }, [playing, tunings.length, reduceMotion]);
 
   return (
-    <div class="strings" aria-hidden="true">
+    <ul class="strings" aria-label="Strings and their tuning">
       {tunings.map((t, i) => (
-        <div
+        <li
           key={i}
           class={`strings__string${t.hz === null ? ' is-off' : ''}`}
           ref={(el) => {
@@ -54,11 +57,23 @@ export function StringDisplay({ tunings, levels, playing, now, plucks }: StringD
           }}
           style={{ '--level': String((levels[i] ?? 0) / 100) }}
         >
-          <span class="strings__line" />
+          <span class="strings__line" aria-hidden="true" />
           <span class="strings__label">{t.label}</span>
-          <span class="strings__hz">{t.hz === null ? '—' : `${t.hz.toFixed(1)}`}</span>
-        </div>
+          <span class="strings__hz">
+            {t.hz === null ? (
+              <>
+                <span aria-hidden="true">—</span>
+                <span class="visually-hidden">off</span>
+              </>
+            ) : (
+              <>
+                {t.hz.toFixed(1)}
+                <span class="visually-hidden"> Hz</span>
+              </>
+            )}
+          </span>
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }

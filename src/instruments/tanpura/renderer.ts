@@ -6,10 +6,24 @@ export interface StringRenderer {
   dispose(): void;
 }
 
-/** Renders on the calling thread. Used in tests and as a fallback when workers fail. */
+/** Lets the browser handle input and paint between pieces of main-thread work. */
+export function yieldToMain(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * Renders on the calling thread. Used in tests and as a fallback when workers fail. Yields between
+ * strings, so the page stays responsive (one string takes tens of milliseconds) instead of
+ * freezing for the whole batch.
+ */
 export class InlineRenderer implements StringRenderer {
   async render(params: StringRenderParams[]): Promise<Float32Array[]> {
-    return params.map((p) => renderTanpuraString(p));
+    const out: Float32Array[] = [];
+    for (const p of params) {
+      await yieldToMain();
+      out.push(renderTanpuraString(p));
+    }
+    return out;
   }
   dispose(): void {}
 }

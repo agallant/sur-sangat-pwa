@@ -1,3 +1,4 @@
+import { useSignal } from '@preact/signals';
 import { engine, engineState, tanpura } from '../../app/engine';
 import type { TanpuraConfig } from '../../music/tanpura/config';
 import {
@@ -15,6 +16,7 @@ import {
 } from '../../music/tanpura/pattern';
 import { FIRST_STRING_LABEL, FIRST_STRING_OPTIONS, STRING_COUNT, tuneStrings, type FirstString } from '../../music/tanpura/strings';
 import { tonicHz } from '../../music/tuning/pitch';
+import { reducedMotion } from '../../services/motion';
 import { settings, updateSettings } from '../../state/store';
 import { Segmented } from '../Segmented';
 import { Slider } from '../Slider';
@@ -29,12 +31,24 @@ function update(change: (t: TanpuraSettings) => Partial<TanpuraSettings>) {
 const STRING_NAMES = ['1st string', '2nd string (Sa)', '3rd string (Sa)', '4th string (low Sa)'];
 
 function PatternEditor({ steps }: { steps: PluckStep[] }) {
-  const set = (next: PluckStep[]) => update(() => ({ customPattern: next }));
+  const problem = useSignal('');
+  const set = (next: PluckStep[]) => {
+    // A pattern of only rests would be replaced by the default on save: keep the player's steps.
+    if (!next.some((s) => s.string !== null)) {
+      problem.value = 'A pattern needs at least one plucked string, so that change was not made.';
+      return;
+    }
+    problem.value = '';
+    update(() => ({ customPattern: next }));
+  };
   return (
     <div class="pattern">
       <p class="note">
         Each step plucks a string (or rests), then rings for 1–{MAX_STEP_COUNTS} counts before the
         next step.
+      </p>
+      <p class="note note--error" role="status">
+        {problem.value}
       </p>
       <ol class="pattern__steps">
         {steps.map((step, i) => (
@@ -158,6 +172,7 @@ export function TanpuraPanel() {
         playing={isPlaying}
         now={() => engine.context?.currentTime ?? null}
         plucks={() => tanpura.recentPlucks()}
+        reduceMotion={reducedMotion.value}
       />
 
       <Slider

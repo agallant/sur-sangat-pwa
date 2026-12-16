@@ -30,6 +30,8 @@ interface Voice {
   bufferHz: number;
   /** Per-pluck detune factor (natural variation). */
   detune: number;
+  /** When it starts sounding (it may be queued a little ahead). */
+  start: number;
   end: number;
 }
 
@@ -57,7 +59,8 @@ export class TanpuraInstrument implements Instrument {
   private config: TanpuraConfig = DEFAULT_TANPURA;
   private saHz = 138.59;
   private sequencer: PluckSequencer | null = null;
-  private readonly voices: (Voice | null)[] = Array.from({ length: STRING_COUNT }, () => null);
+  /** Every voice that is sounding or queued, per string, until it ends. */
+  private readonly voices: Set<Voice>[] = Array.from({ length: STRING_COUNT }, () => new Set<Voice>());
   private bank: (StringBuffer | null)[] = Array.from({ length: STRING_COUNT }, () => null);
   private readonly cache = new Map<string, AudioBuffer>();
   private rerenderTimer: ReturnType<typeof setTimeout> | null = null;
@@ -141,8 +144,14 @@ export class TanpuraInstrument implements Instrument {
     this.isPlaying = false;
     this.clock?.remove(this.task);
     this.sequencer = null;
-    // Let the strings fade naturally over a second instead of cutting them off.
-    for (let i = 0; i < STRING_COUNT; i++) this.damp(i, when, 0.35);
+    // Plucks queued for after the stop never sound; ringing strings fade out naturally.
+    for (let i = 0; i < STRING_COUNT; i++) {
+      for (const v of this.voices[i]!) {
+        if (v.start >= when) this.cancel(i, v, when);
+      }
+      this.damp(i, when, 0.35);
+    }
+    while (this.log.length > 0 && this.log[this.log.length - 1]!.time >= when) this.log.pop();
   }
 
   resync(now: number): void {
@@ -194,30 +203,45 @@ export class TanpuraInstrument implements Instrument {
     const end = time + Math.min(ring * 1.3, sb.buffer.duration / source.playbackRate.value);
     source.start(time);
     source.stop(end);
+    const voice: Voice = { source, gain, bufferHz: sb.hz, detune, start: time, end };
     source.onended = () => {
       gain.disconnect();
-      if (this.voices[ev.string]?.source === source) this.voices[ev.string] = null;
+      this.voices[ev.string]!.delete(voice);
     };
-    this.voices[ev.string] = { source, gain, bufferHz: sb.hz, detune, end };
+    this.voices[ev.string]!.add(voice);
 
     this.log.push({ time, string: ev.string });
     if (this.log.length > 16) this.log.shift();
   }
 
-  /** Damps the string's current vibration from `time` on. */
+  /** Damps every vibration of the string that started before `time`, from `time` on. */
   private damp(string: number, time: number, timeConstant: number): void {
-    const v = this.voices[string];
-    if (!v || v.end <= time) return;
-    v.gain.gain.cancelScheduledValues(time);
-    v.gain.gain.setTargetAtTime(0, time, timeConstant);
-    const stopAt = time + timeConstant * 8;
-    if (stopAt < v.end) {
-      try {
-        v.source.stop(stopAt);
-      } catch {
-        // Some browsers refuse a second stop(); the gain is already falling to zero.
+    for (const v of this.voices[string]!) {
+      if (v.start >= time || v.end <= time) continue;
+      v.gain.gain.cancelScheduledValues(time);
+      v.gain.gain.setTargetAtTime(0, time, timeConstant);
+      const stopAt = time + timeConstant * 8;
+      if (stopAt < v.end) {
+        this.stopSource(v.source, stopAt);
+        v.end = stopAt;
       }
-      v.end = stopAt;
+    }
+  }
+
+  /** Cancels a queued pluck: stopping a source at or before its start means it never plays. */
+  private cancel(string: number, v: Voice, when: number): void {
+    v.gain.gain.cancelScheduledValues(0);
+    v.gain.gain.setValueAtTime(0, Math.min(when, v.start));
+    this.stopSource(v.source, Math.min(when, v.start));
+    v.end = Math.min(when, v.start);
+    this.voices[string]!.delete(v);
+  }
+
+  private stopSource(source: AudioBufferSourceNode, when: number): void {
+    try {
+      source.stop(when);
+    } catch {
+      // Some browsers refuse a second stop(); the gain is already at or falling to zero.
     }
   }
 
@@ -225,9 +249,12 @@ export class TanpuraInstrument implements Instrument {
     if (!this.ctx) return;
     const now = (this.ctx as AudioContext).currentTime;
     const tunings = tuneStrings(this.saHz, this.config.firstString);
-    this.voices.forEach((v, i) => {
+    this.voices.forEach((set, i) => {
       const hz = tunings[i]!.hz;
-      if (v && hz && v.end > now) smoothSet(v.source.playbackRate, (hz / v.bufferHz) * v.detune, now, 0.03);
+      if (!hz) return;
+      for (const v of set) {
+        if (v.end > now) smoothSet(v.source.playbackRate, (hz / v.bufferHz) * v.detune, now, 0.03);
+      }
     });
   }
 
@@ -281,8 +308,9 @@ export class TanpuraInstrument implements Instrument {
         this.remember(keyFor(t.hz!, t.index), buffer);
       });
     }
-    // A newer render started while this one ran: let it decide.
-    if (generation !== this.renderGeneration) return;
+    // A newer render started while this one ran: let it decide, unless there is nothing to play
+    // yet. Then this one is published so playback can start (pitch is bridged by playback rate).
+    if (generation !== this.renderGeneration && this.ready) return;
     this.bank = tunings.map((t) => {
       if (t.hz === null) return null;
       const buffer = this.cache.get(keyFor(t.hz, t.index));

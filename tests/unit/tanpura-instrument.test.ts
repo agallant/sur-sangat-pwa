@@ -1,18 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { LookaheadClock } from '../../src/audio/scheduling/LookaheadClock';
 import { TanpuraInstrument } from '../../src/instruments/tanpura/TanpuraInstrument';
-import { InlineRenderer } from '../../src/instruments/tanpura/renderer';
+import { InlineRenderer, type StringRenderer } from '../../src/instruments/tanpura/renderer';
 import { renderTanpuraString } from '../../src/instruments/tanpura/synth';
 import { DEFAULT_TANPURA, type TanpuraConfig } from '../../src/music/tanpura/config';
 import { FakeAudioContext, type FakeBufferSource } from '../fakes/fakeAudioContext';
 import { ManualTicker } from '../fakes/manualTicker';
 
-async function setup(config: Partial<TanpuraConfig> = {}, sa = 200) {
+async function setup(config: Partial<TanpuraConfig> = {}, sa = 200, renderer: StringRenderer = new InlineRenderer()) {
   // A low sample rate keeps the rendering fast in tests.
   const ctx = new FakeAudioContext({ sampleRate: 8000 });
   ctx.state = 'running';
   const ticker = new ManualTicker();
-  const inst = new TanpuraInstrument(new InlineRenderer(), (c) => new LookaheadClock(() => c.currentTime, ticker, { lookahead: 0.2 }));
+  const inst = new TanpuraInstrument(renderer, (c) => new LookaheadClock(() => c.currentTime, ticker, { lookahead: 0.2 }));
   inst.setPitch(sa);
   inst.setConfig({ ...DEFAULT_TANPURA, ...config });
   const out = ctx.createGain();
@@ -102,8 +102,13 @@ describe('TanpuraInstrument', () => {
   });
 
   it('tunes the first string to Pa, Ma or Ni', async () => {
+    const expected = { pa: 150, ma: 200 * (2 / 3), ni: 187.5 };
     for (const first of ['pa', 'ma', 'ni'] as const) {
-      const { inst, run, ctx } = await setup({ firstString: first, speed: 60 }, 200);
+      const inline = new InlineRenderer();
+      const render = vi.spyOn(inline, 'render');
+      const { inst, run, ctx } = await setup({ firstString: first, speed: 60 }, 200, inline);
+      const hz = render.mock.calls.flatMap(([params]) => params.map((p) => p.hz));
+      expect(hz[0]).toBeCloseTo(expected[first], 3);
       inst.start(0);
       run(0.1);
       const src = ctx.sources[0] as FakeBufferSource;
@@ -126,11 +131,66 @@ describe('TanpuraInstrument', () => {
     const { inst, run, ctx } = await setup({ speed: 60 }, 200);
     inst.start(0);
     run(0.5);
+    const ringing = ctx.sources[0] as FakeBufferSource;
+    const before = ringing.playbackRate.value;
     inst.setPitch(200 * 2 ** (100 / 1200)); // up a semitone
+    // The string that is already ringing slides up straight away.
+    expect(ringing.playbackRate.value / before).toBeCloseTo(2 ** (100 / 1200), 3);
     run(1);
     const src = ctx.sources.at(-1) as FakeBufferSource;
     expect(src.playbackRate.value).toBeGreaterThan(1.055);
     expect(src.playbackRate.value).toBeLessThan(1.061);
+  });
+
+  it('retunes every voice that is still ringing, not only the latest per string', async () => {
+    // One string plucked every count: each pluck overlaps the decay of the one before it.
+    const { inst, run, ctx } = await setup({ style: 'custom', customPattern: [{ string: 1, counts: 1 }], speed: 240 });
+    inst.start(0);
+    run(0.6);
+    const live = ctx.sources.filter((s) => s.stoppedAt === null || s.stoppedAt > ctx.currentTime);
+    expect(live.length).toBeGreaterThan(1);
+    const before = live.map((s) => s.playbackRate.value);
+    inst.setPitch(200 * 2 ** (100 / 1200));
+    live.forEach((s, i) => expect(s.playbackRate.value / before[i]!).toBeCloseTo(2 ** (100 / 1200), 3));
+  });
+
+  it('cancels plucks that were queued for after the stop', async () => {
+    const { inst, run, ctx } = await setup({ speed: 60 });
+    inst.start(0);
+    run(0.9); // the lookahead has queued the pluck due at 1 s
+    const queued = ctx.sources.filter((s) => s.startedAt! > 0.95);
+    expect(queued.length).toBeGreaterThan(0);
+    inst.stop(ctx.currentTime);
+    for (const s of queued) expect(s.stoppedAt).not.toBeNull();
+    for (const s of queued) expect(s.stoppedAt!).toBeLessThanOrEqual(s.startedAt!);
+    expect(inst.recentPlucks().every((p) => p.time < ctx.currentTime)).toBe(true);
+  });
+
+  it('can play after attach even if the pitch changed during the first render', async () => {
+    let calls = 0;
+    const inline = new InlineRenderer();
+    const slow: StringRenderer = {
+      async render(params) {
+        calls++;
+        if (calls === 1) {
+          // The player turns the pitch knob while the first render runs; the re-render it
+          // schedules starts (and is still running) before this one finishes.
+          inst.setPitch(210);
+          await new Promise((r) => setTimeout(r, 300));
+        } else {
+          await new Promise((r) => setTimeout(r, 400)); // the re-render outlasts the first one
+        }
+        return inline.render(params);
+      },
+      dispose() {},
+    };
+    const ctx = new FakeAudioContext({ sampleRate: 8000 });
+    ctx.state = 'running';
+    const inst = new TanpuraInstrument(slow, (c) => new LookaheadClock(() => c.currentTime, new ManualTicker(), { lookahead: 0.2 }));
+    inst.setPitch(200);
+    inst.setConfig({ ...DEFAULT_TANPURA });
+    await inst.attach(ctx as unknown as AudioContext, ctx.createGain() as unknown as AudioNode);
+    expect(inst.ready).toBe(true);
   });
 
   it('changes speed while playing, without restarting the cycle', async () => {
