@@ -1,0 +1,169 @@
+import { describe, expect, it } from 'vitest';
+import { LookaheadClock } from '../../src/audio/scheduling/LookaheadClock';
+import { TanpuraInstrument } from '../../src/instruments/tanpura/TanpuraInstrument';
+import { InlineRenderer } from '../../src/instruments/tanpura/renderer';
+import { renderTanpuraString } from '../../src/instruments/tanpura/synth';
+import { DEFAULT_TANPURA, type TanpuraConfig } from '../../src/music/tanpura/config';
+import { FakeAudioContext, type FakeBufferSource } from '../fakes/fakeAudioContext';
+import { ManualTicker } from '../fakes/manualTicker';
+
+async function setup(config: Partial<TanpuraConfig> = {}, sa = 200) {
+  // A low sample rate keeps the rendering fast in tests.
+  const ctx = new FakeAudioContext({ sampleRate: 8000 });
+  ctx.state = 'running';
+  const ticker = new ManualTicker();
+  const inst = new TanpuraInstrument(new InlineRenderer(), (c) => new LookaheadClock(() => c.currentTime, ticker, { lookahead: 0.2 }));
+  inst.setPitch(sa);
+  inst.setConfig({ ...DEFAULT_TANPURA, ...config });
+  const out = ctx.createGain();
+  await inst.attach(ctx as unknown as AudioContext, out as unknown as AudioNode);
+  /** Advances the audio clock in timer-sized steps, as the browser would. */
+  const run = (seconds: number) => {
+    for (let t = 0; t < seconds; t += 0.025) {
+      ctx.advance(0.025);
+      ticker.fire();
+    }
+  };
+  return { ctx, inst, run, ticker };
+}
+
+describe('renderTanpuraString', () => {
+  it('is deterministic, finite and normalized', () => {
+    const p = { hz: 140, sampleRate: 8000, duration: 2, jawari: 0.6, seed: 3 };
+    const a = renderTanpuraString(p);
+    const b = renderTanpuraString(p);
+    expect(a).toEqual(b);
+    let peak = 0;
+    for (const v of a) {
+      expect(Number.isFinite(v)).toBe(true);
+      peak = Math.max(peak, Math.abs(v));
+    }
+    expect(peak).toBeCloseTo(0.9, 5);
+    expect(a[0]).toBe(0); // starts from silence (no click)
+    expect(Math.abs(a[a.length - 1]!)).toBeLessThan(1e-3); // ends in silence
+  });
+
+  it('differs between seeds (natural variation between the two Sa strings)', () => {
+    const p = { hz: 140, sampleRate: 8000, duration: 0.5, jawari: 0.6 };
+    expect(renderTanpuraString({ ...p, seed: 1 })).not.toEqual(renderTanpuraString({ ...p, seed: 2 }));
+  });
+
+  it('has its fundamental at the requested pitch', () => {
+    const sr = 8000;
+    const hz = 125; // an exact number of cycles per 0.2 s window
+    const x = renderTanpuraString({ hz, sampleRate: sr, duration: 1.5, jawari: 0, seed: 1 });
+    const power = (f: number) => {
+      let re = 0;
+      let im = 0;
+      const n = 1600;
+      for (let j = 0; j < n; j++) {
+        const i = 4000 + j;
+        const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * j) / n); // Hann window
+        re += w * x[i]! * Math.cos((2 * Math.PI * f * i) / sr);
+        im += w * x[i]! * Math.sin((2 * Math.PI * f * i) / sr);
+      }
+      return re * re + im * im;
+    };
+    // Strong at the fundamental and its harmonics, nothing between them or below.
+    expect(power(hz)).toBeGreaterThan(power(hz * 0.5) * 100);
+    expect(power(hz)).toBeGreaterThan(power(hz * 1.5) * 100);
+    expect(power(hz * 2)).toBeGreaterThan(power(hz * 1.5) * 100);
+  });
+});
+
+describe('TanpuraInstrument', () => {
+  it('plays continuously in the Hindustani order', async () => {
+    const { inst, run, ctx } = await setup({ style: 'hindustani', speed: 60 });
+    inst.start(0.1);
+    run(12);
+    // Every pluck plays a buffer, and the plucks keep coming for the whole run.
+    expect(ctx.sources.length).toBeGreaterThanOrEqual(10);
+    const last = inst.recentPlucks().at(-1)!.time;
+    expect(last).toBeGreaterThan(10);
+  });
+
+  it('plays each string in turn and repeats the cycle', async () => {
+    const { inst, run } = await setup({ style: 'hindustani', speed: 60 });
+    inst.start(0);
+    run(5.5);
+    expect(inst.recentPlucks().map((p) => p.string)).toEqual([0, 1, 2, 3, 0]);
+  });
+
+  it('spaces the Hindustani and Carnatic cycles differently', async () => {
+    const h = await setup({ style: 'hindustani', speed: 60 });
+    h.inst.start(0);
+    h.run(6.5);
+    const c = await setup({ style: 'carnatic', speed: 60 });
+    c.inst.start(0);
+    c.run(6.5);
+    const gaps = (p: readonly { time: number }[]) => p.slice(1).map((x, i) => Math.round(x.time - p[i]!.time));
+    expect(gaps(h.inst.recentPlucks())).toEqual([1, 1, 1, 2, 1]);
+    expect(gaps(c.inst.recentPlucks())).toEqual([2, 1, 1, 2]);
+  });
+
+  it('tunes the first string to Pa, Ma or Ni', async () => {
+    for (const first of ['pa', 'ma', 'ni'] as const) {
+      const { inst, run, ctx } = await setup({ firstString: first, speed: 60 }, 200);
+      inst.start(0);
+      run(0.1);
+      const src = ctx.sources[0] as FakeBufferSource;
+      // The buffer was rendered at the string's pitch, so the rate is ~1 (± the 1.5-cent jitter).
+      expect(src.playbackRate.value).toBeGreaterThan(0.998);
+      expect(src.playbackRate.value).toBeLessThan(1.002);
+      expect(inst.recentPlucks()[0]).toMatchObject({ string: 0 });
+    }
+  });
+
+  it('leaves the first string silent when it is off', async () => {
+    const { inst, run } = await setup({ firstString: 'off', speed: 60 });
+    inst.start(0);
+    // The first string's slot is kept as silence, so the rhythm of the cycle doesn't change.
+    run(6.5);
+    expect(inst.recentPlucks().map((p) => p.string)).toEqual([1, 2, 3, 1]);
+  });
+
+  it('changes pitch immediately, through the playback rate', async () => {
+    const { inst, run, ctx } = await setup({ speed: 60 }, 200);
+    inst.start(0);
+    run(0.5);
+    inst.setPitch(200 * 2 ** (100 / 1200)); // up a semitone
+    run(1);
+    const src = ctx.sources.at(-1) as FakeBufferSource;
+    expect(src.playbackRate.value).toBeGreaterThan(1.055);
+    expect(src.playbackRate.value).toBeLessThan(1.061);
+  });
+
+  it('changes speed while playing, without restarting the cycle', async () => {
+    const { inst, run } = await setup({ style: 'hindustani', speed: 60 });
+    inst.start(0);
+    run(1.5);
+    inst.setConfig({ ...DEFAULT_TANPURA, style: 'hindustani', speed: 120 });
+    run(2);
+    const p = inst.recentPlucks();
+    expect(p.map((x) => x.string)).toEqual([0, 1, 2, 3, 0]);
+    expect(p[2]!.time - p[1]!.time).toBeCloseTo(1, 1); // scheduled before the change
+    expect(p[3]!.time - p[2]!.time).toBeCloseTo(0.5, 1);
+  });
+
+  it('stops scheduling when stopped and can start again', async () => {
+    const { inst, run } = await setup({ speed: 60 });
+    inst.start(0);
+    run(2);
+    inst.stop(2);
+    const count = inst.recentPlucks().length;
+    run(5);
+    expect(inst.recentPlucks().length).toBe(count);
+    expect(inst.playing).toBe(false);
+    inst.start(8);
+    run(1);
+    expect(inst.recentPlucks().length).toBeGreaterThan(count);
+  });
+
+  it('damps a string that is plucked again', async () => {
+    const { inst, run, ctx } = await setup({ style: 'custom', customPattern: [{ string: 1, counts: 1 }], speed: 60 });
+    inst.start(0);
+    run(1.5);
+    const first = ctx.sources[0] as FakeBufferSource;
+    expect(first.stoppedAt).toBeLessThan(1.5);
+  });
+});

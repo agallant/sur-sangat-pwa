@@ -1,3 +1,5 @@
+import { DEFAULT_TANPURA, sanitizeTanpura, type TanpuraConfig } from '../music/tanpura/config';
+import { FINE_TUNE_LIMIT_CENTS, clampTonic } from '../music/tuning/pitch';
 import { clamp } from '../utils/math';
 
 /**
@@ -17,9 +19,19 @@ export interface MixSettings {
   muted: boolean;
 }
 
+export interface PitchSettings {
+  /** MIDI note of Sa, C3 (48) to F#4 (66). */
+  tonic: number;
+  /** Fine tuning in cents, ±50. */
+  cents: number;
+}
+
 export interface AppSettings {
   version: number;
   master: MixSettings;
+  /** Shared by every instrument, as on the reference device. */
+  pitch: PitchSettings;
+  tanpura: TanpuraConfig & { mix: MixSettings };
   display: {
     layout: LayoutPreference;
     motion: MotionPreference;
@@ -35,6 +47,9 @@ export interface AppSettings {
 export const DEFAULT_SETTINGS: AppSettings = {
   version: SETTINGS_VERSION,
   master: { volume: 80, muted: false },
+  // C#3 (138.6 Hz): a common tonic for male voices. Female voices usually sit around G#3–A#3.
+  pitch: { tonic: 49, cents: 0 },
+  tanpura: { ...DEFAULT_TANPURA, mix: { volume: 75, muted: false } },
   display: { layout: 'auto', motion: 'system' },
   audio: { latency: 'playback', pauseWhenHidden: false },
 };
@@ -78,6 +93,11 @@ export function sanitizeSettings(input: unknown): AppSettings {
   return {
     version: SETTINGS_VERSION,
     master: readMix(o.master, d.master),
+    pitch: {
+      tonic: clampTonic(typeof section(o.pitch).tonic === 'number' ? (section(o.pitch).tonic as number) : d.pitch.tonic),
+      cents: Math.round(readNumber(section(o.pitch).cents, d.pitch.cents, -FINE_TUNE_LIMIT_CENTS, FINE_TUNE_LIMIT_CENTS)),
+    },
+    tanpura: { ...sanitizeTanpura(o.tanpura), mix: readMix(section(o.tanpura).mix, d.tanpura.mix) },
     display: {
       layout: readEnum(display.layout, ['auto', 'compact', 'studio'] as const, d.display.layout),
       motion: readEnum(display.motion, ['system', 'reduce', 'full'] as const, d.display.motion),

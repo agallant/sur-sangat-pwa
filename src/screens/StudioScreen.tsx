@@ -1,5 +1,7 @@
 import { EngineStatusBadge } from '../components/EngineStatus';
+import { PitchControl } from '../components/PitchControl';
 import { Slider } from '../components/Slider';
+import { TanpuraPanel } from '../components/tanpura/TanpuraPanel';
 import { engine, engineState } from '../app/engine';
 import { online } from '../services/platform';
 import { applyUpdate, updateReady } from '../pwa/register';
@@ -37,9 +39,10 @@ function UpdateBanner() {
 }
 
 function MasterStrip() {
-  const { status } = engineState.value;
+  const { status, playing, starting } = engineState.value;
   const master = settings.value.master;
   const needsStart = status === 'idle' || status === 'error' || status === 'closed';
+  const anyOn = playing.size > 0 || starting.size > 0;
   return (
     <section class="panel master" aria-labelledby="master-title">
       <div class="panel__head">
@@ -48,12 +51,25 @@ function MasterStrip() {
         </h2>
         <EngineStatusBadge status={status} />
       </div>
-      <div class="master__controls">
+      <div class="master__transport">
+        <button
+          type="button"
+          class={`btn btn--play${anyOn ? ' is-playing' : ''}`}
+          onClick={() => (anyOn ? engine.pauseAll() : void engine.playAll())}
+        >
+          {anyOn ? 'Pause all' : 'Play all'}
+        </button>
+        <button type="button" class="btn" disabled={!anyOn} onClick={() => engine.stopAll()}>
+          Stop all
+        </button>
         {needsStart && (
-          <button type="button" class="btn btn--primary btn--wide" onClick={() => void engine.unlock()}>
+          <button type="button" class="btn" onClick={() => void engine.unlock()}>
             Start audio engine
           </button>
         )}
+      </div>
+      <PitchControl />
+      <div class="master__controls">
         {status === 'unsupported' && (
           <p class="note">This browser has no Web Audio support, so SurSangat can't make sound here.</p>
         )}
@@ -116,15 +132,11 @@ export function StudioScreen() {
       <RecoveryBanner />
       <main class="studio">
         <MasterStrip />
-        <ComingNext
-          id="tanpura"
-          title="Tanpura"
-          what="The four-string drone (tonic, fine tuning, Pa/Ma/Ni, Hindustani and Carnatic plucking) is being built and arrives in the next update."
-        />
+        <TanpuraPanel />
         <ComingNext
           id="tabla"
           title="Tabla"
-          what="The tabla (taal library, tempo from 10 to 600 matras a minute, bayan level, teep) arrives after the tanpura."
+          what="The tabla (taal library, tempo from 10 to 600 matras a minute, bayan level, teep) is being built and arrives in the next update."
         />
       </main>
     </div>

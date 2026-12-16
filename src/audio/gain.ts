@@ -1,18 +1,15 @@
-/** Smallest audible step of the volume scale, in dB, at volume 1 (of 100). */
-export const VOLUME_FLOOR_DB = -50;
-
 /** Time constant for gain changes: short enough to feel instant, long enough not to click. */
 export const GAIN_SMOOTHING_S = 0.015;
 
 /**
- * Maps a 0–100 volume control to linear gain on a decibel scale, so equal steps of the control
- * sound like equal steps of loudness. 0 is silence, 100 is unity gain.
+ * Maps a 0–100 volume control to linear gain with a squared curve, the usual audio taper: the
+ * top of the range changes loudness gently (80 is about −4 dB), the bottom fades smoothly to
+ * silence (50 is −12 dB, 10 is −40 dB). 0 is silence, 100 is unity gain.
  */
 export function volumeToGain(volume: number): number {
   if (!Number.isFinite(volume) || volume <= 0) return 0;
-  const v = Math.min(volume, 100);
-  const db = ((100 - v) / 99) * VOLUME_FLOOR_DB;
-  return 10 ** (db / 20);
+  const v = Math.min(volume, 100) / 100;
+  return v * v;
 }
 
 /** Converts decibels to linear gain. */
