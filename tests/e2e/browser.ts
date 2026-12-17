@@ -4,8 +4,13 @@ import { inject } from 'vitest';
 /** The preview's URL for the app, e.g. http://127.0.0.1:4173/sur-sangat-pwa/. */
 export const appUrl = (): string => inject('baseUrl');
 
+/**
+ * Starts Chromium: the one Playwright installed (`npx playwright install chromium`), or the one at
+ * CHROMIUM_PATH when set, for a machine whose browser was installed for another Playwright version.
+ */
 export async function launch(): Promise<Browser> {
-  return chromium.launch();
+  const executablePath = process.env.CHROMIUM_PATH || undefined;
+  return chromium.launch(executablePath ? { executablePath } : {});
 }
 
 /** A page that records uncaught errors and console errors. */

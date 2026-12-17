@@ -50,7 +50,8 @@ every screen fits with no sideways scrolling, that tap targets are at least 44 Ã
 are no console errors, that both instruments play and fall silent on Stop all, that the beat
 display follows the tabla, that keyboard shortcuts work, and that the app opens and plays offline.
 They need a Playwright Chromium (`npx playwright install chromium`, once), so CI's `npm test`
-doesn't run them.
+doesn't run them. To use a Chromium that's already installed instead, give its path:
+`CHROMIUM_PATH=/path/to/chromium npm run test:e2e`.
 
 ### Keyboard shortcuts
 
