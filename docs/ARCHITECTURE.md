@@ -16,8 +16,8 @@ AudioEngine (src/audio/AudioEngine.ts)   lifecycle: start/stop per instrument, m
   ├─ AudioContextManager   the one shared AudioContext; unlock on tap; status + diagnostics
   ├─ AudioMixer            channel per instrument → master → limiter → speakers
   └─ Instruments           implement `Instrument` (src/audio/types.ts)
-       ├─ Tanpura          4 strings, pluck pattern, tuning           (next)
-       └─ Tabla            RhythmScheduler + taal library + strokes  (planned)
+       ├─ Tanpura          4 strings, pluck pattern, tuning
+       └─ Tabla            RhythmScheduler + taal library + strokes  (next)
 Music logic (src/music)  pure TypeScript: pitch maths, taal cycles, pluck sequences. No DOM,
                           no Web Audio, fully unit-tested.
 ```

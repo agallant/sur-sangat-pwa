@@ -49,6 +49,8 @@ function Diagnostics() {
       <dd>{d.sampleRate ? ms(d.outputLatency) : '—'}</dd>
       <dt>Audio clock</dt>
       <dd>{d.currentTime === null ? '—' : `${d.currentTime.toFixed(1)} s`}</dd>
+      <dt>Output level</dt>
+      <dd>{Number.isFinite(d.outputLevelDb) && d.outputLevelDb > -90 ? `${d.outputLevelDb.toFixed(0)} dBFS` : 'silent'}</dd>
       <dt>Limiter</dt>
       <dd>{d.limiterReductionDb < -0.1 ? `${d.limiterReductionDb.toFixed(1)} dB` : 'idle'}</dd>
       <dt>Recoveries</dt>

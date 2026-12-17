@@ -52,6 +52,9 @@ export class MixerChannel {
 export class AudioMixer {
   readonly master: GainNode;
   readonly limiter: DynamicsCompressorNode;
+  /** Taps the final output for the level meter (diagnostics); it doesn't change the sound. */
+  readonly meter: AnalyserNode | null;
+  private meterData: Float32Array<ArrayBuffer> | null = null;
   private readonly channels = new Map<InstrumentId, MixerChannel>();
   private masterState: ChannelState;
 
@@ -71,6 +74,22 @@ export class AudioMixer {
     this.limiter.release.value = 0.2;
     this.master.connect(this.limiter);
     this.limiter.connect(ctx.destination);
+    this.meter = typeof ctx.createAnalyser === 'function' ? ctx.createAnalyser() : null;
+    if (this.meter) {
+      this.meter.fftSize = 2048;
+      this.limiter.connect(this.meter);
+    }
+  }
+
+  /** Output level (RMS over the last ~40 ms) in dBFS; -Infinity when silent or unavailable. */
+  outputLevelDb(): number {
+    if (!this.meter) return -Infinity;
+    this.meterData ??= new Float32Array(this.meter.fftSize);
+    this.meter.getFloatTimeDomainData(this.meterData);
+    let sum = 0;
+    for (const v of this.meterData) sum += v * v;
+    const rms = Math.sqrt(sum / this.meterData.length);
+    return rms > 0 ? 20 * Math.log10(rms) : -Infinity;
   }
 
   channel(id: InstrumentId, initial: ChannelState = { volume: 80, muted: false }): MixerChannel {
@@ -109,6 +128,7 @@ export class AudioMixer {
     this.channels.clear();
     this.master.disconnect();
     this.limiter.disconnect();
+    this.meter?.disconnect();
   }
 
   private masterGain(): number {

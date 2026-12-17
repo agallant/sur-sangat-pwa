@@ -8,14 +8,15 @@ describe('volumeToGain', () => {
     expect(volumeToGain(100)).toBeCloseTo(1, 10);
   });
 
-  it('is monotonic and on a decibel scale', () => {
+  it('is monotonic with an audio taper', () => {
     let prev = 0;
     for (let v = 1; v <= 100; v++) {
       const g = volumeToGain(v);
       expect(g).toBeGreaterThan(prev);
       prev = g;
     }
-    expect(volumeToGain(1)).toBeCloseTo(dbToGain(-50), 6);
+    expect(volumeToGain(10)).toBeCloseTo(dbToGain(-40), 6);
+    expect(20 * Math.log10(volumeToGain(80))).toBeCloseTo(-3.88, 2);
   });
 
   it('clamps out-of-range and invalid input', () => {

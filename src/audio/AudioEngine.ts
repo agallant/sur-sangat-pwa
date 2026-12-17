@@ -190,8 +190,12 @@ export class AudioEngine {
     if (this.mixer?.hasChannel(id)) this.mixer.channel(id).set(state);
   }
 
-  diagnostics(): AudioDiagnostics & { limiterReductionDb: number } {
-    return { ...this.manager.diagnostics(), limiterReductionDb: this.mixer?.gainReductionDb() ?? 0 };
+  diagnostics(): AudioDiagnostics & { limiterReductionDb: number; outputLevelDb: number } {
+    return {
+      ...this.manager.diagnostics(),
+      limiterReductionDb: this.mixer?.gainReductionDb() ?? 0,
+      outputLevelDb: this.mixer?.outputLevelDb() ?? -Infinity,
+    };
   }
 
   /**
