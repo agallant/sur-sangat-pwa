@@ -287,6 +287,26 @@ describe('TablaInstrument', () => {
     expect(fade!.extra!).toBeGreaterThan(0);
   });
 
+  it('still stops a stroke just after its end as an instant rate change would have it (the rate glides)', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 10, variation: 0 }, parseTheka('Ge', ['X']));
+    inst.start(0);
+    run(0.1);
+    const ge = ctx.sources[0]!;
+    const r0 = ge.playbackRate.value;
+    const retuneAt = ctx.currentTime;
+    inst.setPitch(277, 104 * 2 ** (7 / 12));
+    const r1 = ge.playbackRate.value;
+    // Where the buffer would run out had the rate jumped at once; with the 30 ms glide it runs
+    // out about (r1 - r0) * 0.03 / r1 seconds later, so a stop just after this must still fade it.
+    const instantEnd = retuneAt + (ge.buffer!.duration - retuneAt * r0) / r1;
+    run(instantEnd + 0.004 - ctx.currentTime);
+    const stopAt = ctx.currentTime;
+    expect(stopAt).toBeGreaterThan(instantEnd);
+    inst.stop(stopAt);
+    const fade = (ge.connections[0] as FakeGain).gain.events.filter((e) => e.type === 'target').at(-1);
+    expect(fade?.time).toBeCloseTo(stopAt, 9);
+  });
+
   it('can play after attach even if the pitch changed during the first render', async () => {
     let calls = 0;
     const inline = inlineStrokeRenderer();

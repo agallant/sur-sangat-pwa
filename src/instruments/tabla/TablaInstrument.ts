@@ -19,6 +19,13 @@ const DAMP_OPEN = 0.035;
 const DAMP_CLOSED = 0.008;
 /** Most a stroke is played late at full variation (humanized timing). */
 const MAX_JITTER_S = 0.006;
+/** Time constant of the glide to a new playback rate when the drums are retuned. */
+const RETUNE_GLIDE_S = 0.03;
+/**
+ * Slack on a voice's estimated natural end, so rounding and the browser's own timing never make a
+ * voice that is still sounding look finished. Treating a just-finished voice as live is harmless.
+ */
+const END_SLACK_S = 0.02;
 
 type Drum = 'dayan' | 'bayan';
 
@@ -40,7 +47,7 @@ interface Voice {
 
 /** When a voice falls silent: where its buffer runs out at its rate, or its scheduled stop. */
 function endOf(v: Voice): number {
-  return Math.min(v.posTime + (v.duration - v.pos) / v.rate, v.stopAt);
+  return Math.min(v.posTime + (v.duration - v.pos) / v.rate + END_SLACK_S, v.stopAt);
 }
 
 interface Sample {
@@ -267,13 +274,17 @@ export class TablaInstrument implements Instrument {
       for (const v of this.voices[drum]) {
         if (endOf(v) <= now) continue;
         const rate = (hz / v.bufferHz) * v.detune;
-        smoothSet(v.source.playbackRate, rate, now, 0.03);
+        smoothSet(v.source.playbackRate, rate, now, RETUNE_GLIDE_S);
         // A new rate moves where the buffer runs out (lower plays longer): track it so stop and
         // later retuning still reach the voice. A queued voice hasn't started reading yet.
         if (now > v.posTime) {
           v.pos += (now - v.posTime) * v.rate;
           v.posTime = now;
         }
+        // The rate glides there exponentially, so the playhead ends up (old − new) × τ behind
+        // where an instant change would put it; only the part of the glide after the voice
+        // starts counts. Shift the position by that, so the end estimate follows the glide.
+        v.pos += (v.rate - rate) * RETUNE_GLIDE_S * Math.exp(-(v.posTime - now) / RETUNE_GLIDE_S);
         v.rate = rate;
       }
     }
