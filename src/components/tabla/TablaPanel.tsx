@@ -101,6 +101,7 @@ export function TablaPanel() {
       <BeatDisplay
         reduceMotion={reducedMotion.value}
         theka={theka}
+        resolve={(parsed) => THEKAS.find((x) => x.parsed === parsed)}
         laya={laya}
         showBols={t.showBols}
         playing={isPlaying}

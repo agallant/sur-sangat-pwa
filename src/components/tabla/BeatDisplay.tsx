@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Theka } from '../../music/tabla/catalog';
+import type { ParsedTheka } from '../../music/tabla/notation';
 import type { BeatEvent } from '../../music/tabla/sequencer';
 import { LAYA_PULSES, type Laya } from '../../music/tabla/tempo';
 
@@ -9,6 +10,8 @@ const RECENT_THEKAS = 4;
 export interface BeatDisplayProps {
   /** The selected theka. While playing, the display switches to it when its first beat sounds. */
   theka: Theka;
+  /** Finds the theka a beat belongs to (the library), for a switch made before this mounted. */
+  resolve: (parsed: ParsedTheka) => Theka | undefined;
   laya: Laya;
   showBols: boolean;
   playing: boolean;
@@ -39,13 +42,20 @@ function markerLabel(marker: string, first: boolean): string {
  * A theka chosen while playing starts at the next matra, so until then the cycle shown stays the
  * one you hear, and the display changes over with the new theka's first beat.
  */
-export function BeatDisplay({ theka: selected, laya, showBols, playing, now, beats, reduceMotion = false }: BeatDisplayProps) {
+export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing, now, beats, reduceMotion = false }: BeatDisplayProps) {
   const cells = useRef<(HTMLLIElement | null)[]>([]);
   const light = useRef<HTMLSpanElement | null>(null);
   const counter = useRef<HTMLSpanElement | null>(null);
   const recent = useRef<Theka[]>([]);
-  const [audible, setAudible] = useState<Theka>(selected);
+  // Mounted while playing (back from another screen): start from the theka that is sounding.
+  const [audible, setAudible] = useState<Theka>(() => {
+    const t = playing ? now() : null;
+    const sounding = t === null ? undefined : beats().filter((b) => b.time <= t).at(-1)?.theka;
+    return (sounding && resolve(sounding)) || selected;
+  });
   const pulses = LAYA_PULSES[laya];
+  const lookup = useRef(resolve);
+  lookup.current = resolve;
 
   if (recent.current[recent.current.length - 1] !== selected) {
     recent.current = [...recent.current.filter((t) => t !== selected), selected].slice(-RECENT_THEKAS);
@@ -83,9 +93,11 @@ export function BeatDisplay({ theka: selected, laya, showBols, playing, now, bea
           else break;
         }
         if (beat && beat.theka !== parsed) {
-          // The beat sounding now is from another theka (a switch just became audible).
+          // The beat sounding now is from another theka: a switch just became audible, or this
+          // display mounted while a switch was still waiting.
           const sounding = beat.theka;
-          const match = recent.current.find((x) => x.parsed === sounding);
+          // Selections made here first (an edited theka may have left the library), then the library.
+          const match = recent.current.find((x) => x.parsed === sounding) ?? lookup.current(sounding);
           setAudible(match ?? recent.current[recent.current.length - 1]!);
           beat = null;
         }
