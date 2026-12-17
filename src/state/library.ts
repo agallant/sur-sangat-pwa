@@ -47,13 +47,23 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+/**
+ * The first `max` UTF-16 units of `s`, one fewer if the cut would split a surrogate pair (an emoji
+ * or other character outside the Basic Multilingual Plane), so the result is always valid text.
+ */
+export function clip(s: string, max: number): string {
+  if (s.length <= max) return s;
+  const end = max > 0 && /[\uD800-\uDBFF]/.test(s[max - 1]!) ? max - 1 : max;
+  return s.slice(0, end);
+}
+
 /** `name` with `suffix` added, shortening the name so the whole still fits the name limit. */
 export function withSuffix(name: string, suffix: string): string {
-  return `${name.slice(0, Math.max(0, MAX_NAME_LENGTH - suffix.length)).trimEnd()}${suffix}`;
+  return `${clip(name, Math.max(0, MAX_NAME_LENGTH - suffix.length)).trimEnd()}${suffix}`;
 }
 
 export function cleanName(v: unknown, fallback: string): string {
-  const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, MAX_NAME_LENGTH) : '';
+  const s = typeof v === 'string' ? clip(v.replace(/\s+/g, ' ').trim(), MAX_NAME_LENGTH).trimEnd() : '';
   return s || fallback;
 }
 

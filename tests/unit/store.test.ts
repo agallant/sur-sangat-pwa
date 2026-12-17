@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_NAME_LENGTH, sanitizeLibrary, withSuffix } from '../../src/state/library';
+import { MAX_NAME_LENGTH, cleanName, clip, sanitizeLibrary, withSuffix } from '../../src/state/library';
 import { duplicatePreset, findTheka, library, renamePreset, savePreset, saveUserTheka, userThekas } from '../../src/state/store';
 
 const keherwa = { name: 'Mine', taal: 'Keherwa', notation: 'Dha Ge Na Ti | Na Ka Dhi Na', markers: ['X', '0'], defaultTempo: 140 };
@@ -44,5 +44,19 @@ describe('store: presets', () => {
     const copy = duplicatePreset(savePreset(long)!.id)!;
     expect(copy.name).toHaveLength(MAX_NAME_LENGTH);
     expect(copy.name.endsWith(' (copy)')).toBe(true);
+  });
+
+  it('never cuts an emoji in half when shortening a name', () => {
+    const wellFormed = (s: string) => !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+    expect(clip('ab🥁', 3)).toBe('ab');
+    expect(clip('ab🥁', 4)).toBe('ab🥁');
+    for (let n = 28; n <= 40; n++) {
+      const name = `${'A'.repeat(n)}🥁B`;
+      for (const out of [withSuffix(name, ' (mine)'), withSuffix(name, ' (copy)'), cleanName(name, 'x')]) {
+        expect(wellFormed(out), JSON.stringify(out)).toBe(true);
+        expect(out.length).toBeLessThanOrEqual(MAX_NAME_LENGTH);
+      }
+    }
+    expect(withSuffix(`${'A'.repeat(32)}🥁B`, ' (mine)')).toBe(`${'A'.repeat(32)} (mine)`);
   });
 });
