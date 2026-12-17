@@ -18,9 +18,9 @@
 const sw = /** @type {any} */ (self);
 
 /** @type {string[]} */
-const PRECACHE = ["","assets/index-DXTXo5SL.js","assets/index-Plkwc680.css","assets/render.worker-BcUuMz-Q.js","assets/render.worker-D27I6drl.js","assets/ticker.worker-B8PfRCk1.js","icons/apple-touch-icon.png","icons/favicon.svg","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png","manifest.webmanifest"];
+const PRECACHE = ["","assets/index-DLsM4ezG.js","assets/index-iiAITt_B.css","assets/render.worker-BcUuMz-Q.js","assets/render.worker-D27I6drl.js","assets/ticker.worker-B8PfRCk1.js","icons/apple-touch-icon.png","icons/favicon.svg","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png","manifest.webmanifest"];
 /** @type {string} */
-const VERSION = "14b762e10ce1";
+const VERSION = "2933d964e499";
 
 const SCOPE = new URL(sw.registration.scope).pathname;
 // Caches are named per scope: the live app and each preview share the origin's Cache Storage,
@@ -65,16 +65,19 @@ sw.addEventListener('fetch', (/** @type {FetchEvent} */ event) => {
     event.respondWith(
       caches
         .open(CACHE)
-        .then((cache) => cache.match(SCOPE))
+        .then((cache) => cache.match(SCOPE, { ignoreVary: true }))
         .then((shell) => shell || fetch(request)),
     );
     return;
   }
 
+  // ignoreVary: a host that sends `Vary: Origin` would otherwise make every script loaded with
+  // `crossorigin` (it carries an Origin header; the precache request didn't) miss the cache, and
+  // fail offline. Precached files are content-hashed, so any stored copy is the right one.
   event.respondWith(
     caches
       .open(CACHE)
-      .then((cache) => cache.match(request, { ignoreSearch: true }))
+      .then((cache) => cache.match(request, { ignoreSearch: true, ignoreVary: true }))
       .then((hit) => hit || fetch(request)),
   );
 });
