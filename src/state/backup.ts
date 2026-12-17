@@ -95,12 +95,15 @@ export function mergeLibraries(current: Library, incoming: Library): { library: 
   const rejected: Rejected[] = [];
   const thekas = [...current.thekas];
   const remap = new Map<string, string>();
+  /** Incoming thekas that didn't fit: presets that use them are skipped too. */
+  const skipped = new Map<string, string>();
   let addedThekas = 0;
   for (const t of incoming.thekas) {
     const same = thekas.find((x) => x.id === t.id);
-    if (same && same.notation === t.notation && same.name === t.name && same.markers.join(' ') === t.markers.join(' ')) continue;
+    if (same && sameTheka(same, t)) continue;
     if (thekas.length >= MAX_USER_THEKAS) {
       rejected.push({ what: `Theka "${t.name}"`, reason: `only ${MAX_USER_THEKAS} thekas fit` });
+      skipped.set(t.id, t.name);
       continue;
     }
     const id = same ? newId('u-') : t.id;
@@ -111,6 +114,11 @@ export function mergeLibraries(current: Library, incoming: Library): { library: 
   const presets = [...current.presets];
   let addedPresets = 0;
   for (const p of incoming.presets) {
+    const missing = skipped.get(p.session.tabla.thekaId);
+    if (missing !== undefined) {
+      rejected.push({ what: `Preset "${p.name}"`, reason: `its theka "${missing}" didn't fit` });
+      continue;
+    }
     if (presets.length >= MAX_PRESETS) {
       rejected.push({ what: `Preset "${p.name}"`, reason: `only ${MAX_PRESETS} presets fit` });
       continue;
@@ -123,7 +131,27 @@ export function mergeLibraries(current: Library, incoming: Library): { library: 
   return { library: { ...current, presets, thekas }, added: { presets: addedPresets, thekas: addedThekas }, rejected };
 }
 
-/** A one-line summary of what an import skipped, for the UI. */
-export function describeRejected(rejected: Rejected[]): string[] {
-  return rejected.map((r) => `${r.what} was skipped: ${r.reason}.`);
+/** Two thekas that would play and show the same (then an import keeps the one already here). */
+function sameTheka(a: UserTheka, b: UserTheka): boolean {
+  return (
+    a.name === b.name &&
+    a.taal === b.taal &&
+    a.notation === b.notation &&
+    a.markers.join(' ') === b.markers.join(' ') &&
+    a.defaultTempo === b.defaultTempo
+  );
+}
+
+/** Most skipped entries listed one by one; the rest are counted. */
+export const MAX_LISTED_REJECTIONS = 20;
+
+/**
+ * What an import skipped, one line each, for the UI. A file can hold any number of bad entries,
+ * so only the first MAX_LISTED_REJECTIONS are listed and the rest are summed up in one line.
+ */
+export function describeRejected(rejected: readonly Rejected[]): string[] {
+  const lines = rejected.slice(0, MAX_LISTED_REJECTIONS).map((r) => `${r.what} was skipped: ${r.reason}.`);
+  const more = rejected.length - MAX_LISTED_REJECTIONS;
+  if (more > 0) lines.push(`${more} more ${more === 1 ? 'entry was' : 'entries were'} skipped.`);
+  return lines;
 }

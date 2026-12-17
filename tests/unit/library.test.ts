@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { ImportError, makeBackup, makeThekaFile, mergeLibraries, parseImport } from '../../src/state/backup';
+import { ImportError, MAX_LISTED_REJECTIONS, describeRejected, makeBackup, makeThekaFile, mergeLibraries, parseImport } from '../../src/state/backup';
 import {
+  MAX_NOTATION_LENGTH,
   MAX_PRESETS,
+  MAX_USER_THEKAS,
   applySession,
   isRejected,
   sanitizeLibrary,
@@ -11,6 +13,7 @@ import {
   starterPresets,
   thekaChecker,
   toTheka,
+  userThekaProblem,
   type Library,
   type UserTheka,
 } from '../../src/state/library';
@@ -54,6 +57,18 @@ describe('user thekas', () => {
     expect(isRejected(sanitizeUserTheka({ ...myTheka, name: '  ' }))).toBe(true);
     expect(isRejected(sanitizeUserTheka({ ...myTheka, markers: 'X 0' }))).toBe(true);
     expect(isRejected(sanitizeUserTheka(null))).toBe(true);
+  });
+
+  it('use one rule for editing, saving and loading: spacing never makes a theka too long', () => {
+    const spaced = { ...myTheka, notation: 'Dha' + ' '.repeat(5200) + 'Na', markers: ['X'] };
+    expect(userThekaProblem(spaced.notation, spaced.markers)).toBeNull();
+    const t = sanitizeUserTheka(spaced);
+    expect(isRejected(t)).toBe(false);
+    expect((t as UserTheka).notation).toBe('Dha Na');
+    const long = Array.from({ length: 128 }, () => 'TiRaKiTaTiRaKiTaTiRaKiTaTiRaKiTaTiRaKiTaTiRa').join(' ');
+    expect(long.length).toBeGreaterThan(MAX_NOTATION_LENGTH);
+    expect(userThekaProblem(long, ['X'])).toMatch(/too long/);
+    expect(isRejected(sanitizeUserTheka({ ...myTheka, notation: long, markers: ['X'] }))).toBe(true);
   });
 
   it('never take a built-in id, and get a fresh id if theirs is malformed', () => {
@@ -146,6 +161,35 @@ describe('backup files', () => {
     const imported = library.presets.find((p) => p.name === 'Imported')!;
     expect(imported.id).not.toBe('p-x');
     expect(imported.session.tabla.thekaId).toBe(newId);
+  });
+
+  it('keeps an imported theka whose suggested tempo or taal changed, under a new id', () => {
+    for (const change of [{ defaultTempo: 120 }, { taal: 'Other' }]) {
+      const { library, added } = mergeLibraries(lib, { version: 1, thekas: [{ ...myTheka, ...change }], presets: [] });
+      expect(added.thekas).toBe(1);
+      expect(library.thekas[1]).toMatchObject(change);
+      expect(library.thekas[1]!.id).not.toBe('u-abc');
+    }
+  });
+
+  it('skips presets whose theka did not fit, and says why', () => {
+    const full: Library = {
+      version: 1,
+      presets: [],
+      thekas: Array.from({ length: MAX_USER_THEKAS }, (_, i) => ({ ...myTheka, id: `u-full${i}` })),
+    };
+    const incoming: Library = { version: 1, thekas: [{ ...myTheka, id: 'u-new' }], presets: [{ ...lib.presets[0]!, id: 'p-new', session: { ...lib.presets[0]!.session, tabla: { ...lib.presets[0]!.session.tabla, thekaId: 'u-new' } } }] };
+    const { library, added, rejected } = mergeLibraries(full, incoming);
+    expect(added).toEqual({ presets: 0, thekas: 0 });
+    expect(library.presets).toHaveLength(0);
+    expect(rejected.map((r) => r.what)).toEqual(['Theka "My Keherwa"', 'Preset "With mine"']);
+  });
+
+  it('lists a bounded number of skipped entries and counts the rest', () => {
+    const many = Array.from({ length: 1000 }, (_, i) => ({ what: `Theka ${i}`, reason: 'bad' }));
+    const lines = describeRejected(many);
+    expect(lines).toHaveLength(MAX_LISTED_REJECTIONS + 1);
+    expect(lines.at(-1)).toBe(`${1000 - MAX_LISTED_REJECTIONS} more entries were skipped.`);
   });
 
   it('skips identical thekas when merging', () => {

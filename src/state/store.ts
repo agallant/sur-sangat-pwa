@@ -1,5 +1,6 @@
 import { computed, effect, signal } from '@preact/signals';
 import { thekaById, type Theka } from '../music/tabla/catalog';
+import { NotationError } from '../music/tabla/notation';
 import { JsonStore } from '../services/storage/localStore';
 import {
   EMPTY_LIBRARY,
@@ -8,11 +9,13 @@ import {
   applySession,
   cleanName,
   newId,
+  normalizeNotation,
   sanitizeLibrary,
   sessionOf,
   starterPresets,
   thekaChecker,
   toTheka,
+  userThekaProblem,
   type Library,
   type Preset,
   type UserTheka,
@@ -53,8 +56,24 @@ export function resetSettings(): void {
 
 // ---------- Thekas ----------
 
+/**
+ * Playable thekas, per stored record. A record is replaced only when the theka is edited, so an
+ * unchanged theka keeps the same playable object across other library changes (a preset saved
+ * or renamed): the tabla sees no theka change and keeps its cycle going.
+ */
+const playable = new WeakMap<UserTheka, Theka>();
+
+function playableOf(t: UserTheka): Theka {
+  let theka = playable.get(t);
+  if (!theka) {
+    theka = toTheka(t);
+    playable.set(t, theka);
+  }
+  return theka;
+}
+
 /** The player's thekas, playable (invalid ones can't get in: see sanitizeUserTheka). */
-export const userThekas = computed<Theka[]>(() => library.value.thekas.map(toTheka));
+export const userThekas = computed<Theka[]>(() => library.value.thekas.map(playableOf));
 
 /** Any theka by id: built-in or the player's own. */
 export function findTheka(id: string): Theka | undefined {
@@ -69,7 +88,8 @@ function setLibrary(next: Library): void {
 
 /**
  * Saves a new or edited theka and returns its id, or null when the library is full. Throws
- * NotationError if the notation doesn't parse.
+ * NotationError if the notation can't be saved: the same check (userThekaProblem) as loading
+ * and importing, so a saved theka always reloads.
  */
 export function saveUserTheka(theka: Omit<UserTheka, 'id' | 'updatedAt'> & { id?: string }): string | null {
   const lib = library.value;
@@ -80,9 +100,12 @@ export function saveUserTheka(theka: Omit<UserTheka, 'id' | 'updatedAt'> & { id?
     id: existing?.id ?? newId('u-'),
     name: cleanName(theka.name, 'My theka'),
     taal: cleanName(theka.taal, cleanName(theka.name, 'My theka')),
+    notation: normalizeNotation(theka.notation),
+    markers: theka.markers.map((m) => m.trim()),
     updatedAt: Date.now(),
   };
-  toTheka(entry);
+  const problem = userThekaProblem(entry.notation, entry.markers);
+  if (problem) throw new NotationError(problem);
   setLibrary({
     ...lib,
     thekas: existing ? lib.thekas.map((t) => (t.id === entry.id ? entry : t)) : [...lib.thekas, entry],
@@ -119,11 +142,14 @@ export function overwritePreset(id: string): void {
   });
 }
 
-export function renamePreset(id: string, name: string): void {
+/** Renames a preset; false (and nothing changes) if the new name is blank. */
+export function renamePreset(id: string, name: string): boolean {
+  if (cleanName(name, '') === '') return false;
   setLibrary({
     ...library.value,
     presets: library.value.presets.map((p) => (p.id === id ? { ...p, name: cleanName(name, p.name), updatedAt: Date.now() } : p)),
   });
+  return true;
 }
 
 export function duplicatePreset(id: string): Preset | null {

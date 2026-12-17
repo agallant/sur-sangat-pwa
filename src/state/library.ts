@@ -5,7 +5,7 @@
  */
 
 import { THEKAS, makeTheka, type Theka, type ThekaSpec } from '../music/tabla/catalog';
-import { MAX_MATRAS, NotationError } from '../music/tabla/notation';
+import { MAX_MATRAS, NotationError, parseTheka } from '../music/tabla/notation';
 import { clampTempo } from '../music/tabla/tempo';
 import { DEFAULT_SETTINGS, sanitizeSettings, type AppSettings } from './settings';
 
@@ -74,6 +74,32 @@ export function sanitizeSession(v: unknown, knownTheka: (id: string) => boolean)
   return sessionOf(sanitizeSettings({ ...DEFAULT_SETTINGS, master: o.master, pitch: o.pitch, tanpura: o.tanpura, tabla: o.tabla }, knownTheka));
 }
 
+/** Longest notation a user theka may have, after `normalizeNotation`. */
+export const MAX_NOTATION_LENGTH = MAX_MATRAS * 40;
+
+/**
+ * Notation as it is stored: runs of spaces become one space and line breaks are kept, so it reads
+ * the same (the parser treats any whitespace alike) and the length limit counts real content.
+ */
+export function normalizeNotation(notation: string): string {
+  return notation.replace(/\s+/g, (m) => (m.includes('\n') ? '\n' : ' ')).trim();
+}
+
+/**
+ * Why a user theka's notation can't be saved, or null if it can. The one check used by the editor,
+ * by saving, and by loading and importing (via sanitizeUserTheka), so what saves also reloads.
+ */
+export function userThekaProblem(notation: string, markers: readonly string[]): string | null {
+  const n = normalizeNotation(notation);
+  if (n.length > MAX_NOTATION_LENGTH) return `The bols are too long (at most ${MAX_NOTATION_LENGTH} characters)`;
+  try {
+    parseTheka(n, [...markers]);
+    return null;
+  } catch (e) {
+    return e instanceof NotationError ? e.message : 'The notation could not be read.';
+  }
+}
+
 /** A user theka as a playable Theka (throws NotationError if its notation is invalid). */
 export function toTheka(t: UserTheka): Theka {
   const spec: ThekaSpec = {
@@ -101,14 +127,19 @@ export function sanitizeUserTheka(v: unknown): UserTheka | Rejected {
   const name = cleanName(v.name, '');
   const what = name ? `Theka "${name}"` : 'A theka';
   if (!name) return { what, reason: 'it has no name' };
-  if (typeof v.notation !== 'string' || v.notation.length > MAX_MATRAS * 40) return { what, reason: 'its notation is missing or too long' };
+  if (typeof v.notation !== 'string') return { what, reason: 'its notation is missing' };
+  // Check the raw length too, before any work on it: a huge string is refused outright.
+  if (v.notation.length > MAX_NOTATION_LENGTH * 4) return { what, reason: 'its notation is too long' };
   if (!Array.isArray(v.markers) || !v.markers.every((m) => typeof m === 'string')) return { what, reason: 'its vibhag markers are missing' };
+  const markers = v.markers.map((m: string) => m.trim());
+  const problem = userThekaProblem(v.notation, markers);
+  if (problem) return { what, reason: problem.replace(/\.$/, '') };
   const theka: UserTheka = {
     id: typeof v.id === 'string' && /^u-[\w-]{1,64}$/.test(v.id) ? v.id : newId('u-'),
     name,
     taal: cleanName(v.taal, name),
-    notation: v.notation.trim(),
-    markers: v.markers.map((m: string) => m.trim()),
+    notation: normalizeNotation(v.notation),
+    markers,
     defaultTempo: typeof v.defaultTempo === 'number' ? clampTempo(v.defaultTempo) : 100,
     updatedAt: typeof v.updatedAt === 'number' && Number.isFinite(v.updatedAt) ? v.updatedAt : Date.now(),
   };

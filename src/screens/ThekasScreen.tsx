@@ -3,7 +3,7 @@ import { THEKAS } from '../music/tabla/catalog';
 import { KNOWN_BOLS } from '../music/tabla/bols';
 import { NotationError, parseTheka, type ParsedTheka } from '../music/tabla/notation';
 import { TEMPO_MAX, TEMPO_MIN, clampTempo } from '../music/tabla/tempo';
-import { MAX_NAME_LENGTH, MAX_USER_THEKAS, type UserTheka } from '../state/library';
+import { MAX_NAME_LENGTH, MAX_USER_THEKAS, normalizeNotation, userThekaProblem, type UserTheka } from '../state/library';
 import { deleteUserTheka, findTheka, library, saveUserTheka, settings, updateSettings } from '../state/store';
 
 interface Draft {
@@ -17,12 +17,11 @@ interface Draft {
 
 const EMPTY: Draft = { name: '', taal: '', notation: 'Dha Dhin Dhin Dha | Dha Dhin Dhin Dha | Dha Tin Tin Ta | Ta Dhin Dhin Dha', markers: 'X 2 0 3', tempo: 100 };
 
+/** The same check saving and reloading use (userThekaProblem), plus the cycle for the summary. */
 function check(d: Draft): { parsed: ParsedTheka | null; error: string | null } {
-  try {
-    return { parsed: parseTheka(d.notation, d.markers.trim().split(/\s+/)), error: null };
-  } catch (e) {
-    return { parsed: null, error: e instanceof NotationError ? e.message : 'The notation could not be read.' };
-  }
+  const markers = d.markers.trim().split(/\s+/);
+  const error = userThekaProblem(d.notation, markers);
+  return error ? { parsed: null, error } : { parsed: parseTheka(normalizeNotation(d.notation), markers), error: null };
 }
 
 function Editor({ draft, onDone }: { draft: Draft; onDone: (message: string) => void }) {
@@ -37,14 +36,21 @@ function Editor({ draft, onDone }: { draft: Draft; onDone: (message: string) => 
       onSubmit={(e) => {
         e.preventDefault();
         if (!parsed || nameMissing) return;
-        const id = saveUserTheka({
-          id: d.value.id,
-          name: d.value.name,
-          taal: d.value.taal || d.value.name,
-          notation: d.value.notation,
-          markers: d.value.markers.trim().split(/\s+/),
-          defaultTempo: clampTempo(d.value.tempo),
-        });
+        let id: string | null;
+        try {
+          id = saveUserTheka({
+            id: d.value.id,
+            name: d.value.name,
+            taal: d.value.taal || d.value.name,
+            notation: d.value.notation,
+            markers: d.value.markers.trim().split(/\s+/),
+            defaultTempo: clampTempo(d.value.tempo),
+          });
+        } catch (e) {
+          // The live check above uses the same rules, so this only guards against surprises.
+          onDone(e instanceof NotationError ? `Not saved: ${e.message}` : 'Not saved: the notation could not be read.');
+          return;
+        }
         if (id === null) onDone(`You already have ${MAX_USER_THEKAS} thekas. Delete one to add another.`);
         else onDone(`Saved "${d.value.name.trim()}".`);
       }}
@@ -75,6 +81,7 @@ function Editor({ draft, onDone }: { draft: Draft; onDone: (message: string) => 
           spellcheck={false}
           autocapitalize="off"
           aria-describedby="notation-help notation-status"
+          aria-invalid={error ? 'true' : undefined}
           value={d.value.notation}
           onInput={(e) => set({ notation: (e.currentTarget as HTMLTextAreaElement).value })}
         />
@@ -93,6 +100,7 @@ function Editor({ draft, onDone }: { draft: Draft; onDone: (message: string) => 
           class="input"
           value={d.value.markers}
           aria-describedby="markers-help notation-status"
+          aria-invalid={error ? 'true' : undefined}
           onInput={(e) => set({ markers: (e.currentTarget as HTMLInputElement).value })}
         />
         <p id="markers-help" class="note">

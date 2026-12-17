@@ -1,5 +1,5 @@
 import { useSignal } from '@preact/signals';
-import { useEffect } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
 import { engine, engineState } from '../app/engine';
 import { BUILD } from '../build-info';
 import { engineStatusText } from '../components/EngineStatus';
@@ -17,6 +17,7 @@ import {
 import { offlineReady } from '../pwa/register';
 import { ImportError, describeRejected, makeBackup, makeThekaFile, mergeLibraries, parseImport, type ParsedImport } from '../state/backup';
 import { datedName, saveTextFile } from '../services/files';
+import type { Rejected } from '../state/library';
 import { library, replaceLibrary, resetSettings, settings, settingsSaved, updateSettings } from '../state/store';
 import type { LatencyPreference, LayoutPreference, MotionPreference } from '../state/settings';
 
@@ -134,7 +135,9 @@ function StorageSection() {
 function BackupSection() {
   const pending = useSignal<ParsedImport | null>(null);
   const message = useSignal('');
-  const problems = useSignal<string[]>([]);
+  const skipped = useSignal<readonly Rejected[]>([]);
+  /** Which file read is current: a slower, earlier read must not replace a later one. */
+  const reading = useRef(0);
   const lib = library.value;
 
   const exportFile = async (kind: 'backup' | 'thekas') => {
@@ -144,15 +147,20 @@ function BackupSection() {
   };
 
   const readFile = async (file: File) => {
-    problems.value = [];
+    const token = ++reading.current;
+    skipped.value = [];
     pending.value = null;
+    message.value = 'Reading the file…';
     try {
-      const parsed = parseImport(await file.text());
+      const text = await file.text();
+      if (token !== reading.current) return;
+      const parsed = parseImport(text);
       pending.value = parsed;
-      problems.value = describeRejected(parsed.rejected);
+      skipped.value = parsed.rejected;
       const { presets, thekas } = parsed.library;
       message.value = `Found ${presets.length} preset${presets.length === 1 ? '' : 's'} and ${thekas.length} theka${thekas.length === 1 ? '' : 's'}${parsed.settings ? ', plus settings' : ''}.`;
     } catch (e) {
+      if (token !== reading.current) return;
       message.value = e instanceof ImportError ? e.message : "The file couldn't be read.";
     }
   };
@@ -162,7 +170,7 @@ function BackupSection() {
     if (!p) return;
     const merged = mergeLibraries(library.peek(), p.library);
     replaceLibrary(merged.library);
-    problems.value = [...problems.value, ...describeRejected(merged.rejected)];
+    skipped.value = [...skipped.value, ...merged.rejected];
     message.value = `Added ${merged.added.presets} preset${merged.added.presets === 1 ? '' : 's'} and ${merged.added.thekas} theka${merged.added.thekas === 1 ? '' : 's'}.`;
     pending.value = null;
   };
@@ -222,7 +230,9 @@ function BackupSection() {
             </button>
           )}
           <button type="button" class="btn" onClick={() => {
+              reading.current += 1;
               pending.value = null;
+              skipped.value = [];
               message.value = '';
             }}>
             Cancel
@@ -232,9 +242,9 @@ function BackupSection() {
       <p class="note" role="status">
         {message.value}
       </p>
-      {problems.value.length > 0 && (
+      {skipped.value.length > 0 && (
         <ul class="note problems">
-          {problems.value.map((p, i) => (
+          {describeRejected(skipped.value).map((p, i) => (
             <li key={i}>{p}</li>
           ))}
         </ul>

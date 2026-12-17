@@ -22,6 +22,7 @@ function summary(p: Preset): string {
 function PresetRow({ preset, onMessage }: { preset: Preset; onMessage: (m: string) => void }) {
   const renaming = useSignal(false);
   const name = useSignal(preset.name);
+  const nameError = useSignal('');
   const full = library.value.presets.length >= MAX_PRESETS;
   return (
     <li class="preset">
@@ -51,7 +52,11 @@ function PresetRow({ preset, onMessage }: { preset: Preset; onMessage: (m: strin
               class="preset__rename"
               onSubmit={(e) => {
                 e.preventDefault();
-                renamePreset(preset.id, name.value);
+                if (!renamePreset(preset.id, name.value)) {
+                  nameError.value = 'Give the preset a name.';
+                  return;
+                }
+                nameError.value = '';
                 renaming.value = false;
                 onMessage('Preset renamed.');
               }}
@@ -64,14 +69,31 @@ function PresetRow({ preset, onMessage }: { preset: Preset; onMessage: (m: strin
                 class="input"
                 value={name.value}
                 maxLength={MAX_NAME_LENGTH}
-                onInput={(e) => (name.value = (e.currentTarget as HTMLInputElement).value)}
+                aria-invalid={nameError.value ? 'true' : undefined}
+                aria-describedby={nameError.value ? `rename-error-${preset.id}` : undefined}
+                onInput={(e) => {
+                  name.value = (e.currentTarget as HTMLInputElement).value;
+                  nameError.value = '';
+                }}
               />
               <button type="submit" class="btn">
                 Save name
               </button>
-              <button type="button" class="btn" onClick={() => (renaming.value = false)}>
+              <button
+                type="button"
+                class="btn"
+                onClick={() => {
+                  renaming.value = false;
+                  nameError.value = '';
+                }}
+              >
                 Cancel
               </button>
+              {nameError.value && (
+                <p id={`rename-error-${preset.id}`} class="note note--error" role="alert">
+                  {nameError.value}
+                </p>
+              )}
             </form>
           ) : (
             <button
