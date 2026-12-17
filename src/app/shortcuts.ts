@@ -27,7 +27,7 @@ export interface Shortcut {
 
 export const SHORTCUTS: readonly Shortcut[] = [
   { keys: ['Space'], action: 'play-pause', description: 'Play or pause everything' },
-  { keys: ['Esc'], action: 'stop-all', description: 'Stop everything (in an open menu, close the menu)' },
+  { keys: ['Esc'], action: 'stop-all', description: 'Stop everything' },
   { keys: ['M'], action: 'mute', description: 'Mute or unmute the master output' },
   { keys: ['1'], action: 'toggle-tanpura', description: 'Start or stop the tanpura' },
   { keys: ['2'], action: 'toggle-tabla', description: 'Start or stop the tabla' },

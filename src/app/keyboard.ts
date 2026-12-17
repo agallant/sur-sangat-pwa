@@ -7,11 +7,27 @@ import { applySettingsShortcut, shortcutFor, type ShortcutAction } from './short
 /** What the last shortcut did, for a screen-reader live region. */
 export const shortcutAnnouncement = signal('');
 
+/** How long the live region stays empty before a message, so a repeated message is read again. */
+const ANNOUNCE_GAP_MS = 60;
+let pending: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Puts `message` in the live region. It's emptied first and filled a moment later, because a screen
+ * reader only speaks a change: "Muted" again after a mute from the button would otherwise be silent.
+ */
+function say(message: string): void {
+  clearTimeout(pending);
+  shortcutAnnouncement.value = '';
+  pending = setTimeout(() => {
+    shortcutAnnouncement.value = message;
+  }, ANNOUNCE_GAP_MS);
+}
+
 function announce(action: ShortcutAction): void {
   const s = settings.peek();
-  if (action === 'mute') shortcutAnnouncement.value = s.master.muted ? 'Muted' : 'Unmuted';
-  else if (action.startsWith('tempo')) shortcutAnnouncement.value = `Tempo ${s.tabla.tempo}`;
-  else if (action.startsWith('pitch')) shortcutAnnouncement.value = `Pitch ${noteLabel(s.pitch.tonic)}`;
+  if (action === 'mute') say(s.master.muted ? 'Muted' : 'Unmuted');
+  else if (action.startsWith('tempo')) say(`Tempo ${s.tabla.tempo}`);
+  else if (action.startsWith('pitch')) say(`Pitch ${noteLabel(s.pitch.tonic)}`);
 }
 
 function run(action: ShortcutAction): void {
@@ -55,14 +71,9 @@ function onKeyDown(e: KeyboardEvent): void {
     targetRole: target?.getAttribute('role') ?? null,
   });
   if (!action) return;
-  // Inside an open menu, Escape closes the menu (back to its toggle) rather than stopping playback.
-  const menu = action === 'stop-all' ? target?.closest('details[open]') : null;
-  if (menu instanceof HTMLDetailsElement) {
-    e.preventDefault();
-    menu.open = false;
-    menu.querySelector('summary')?.focus();
-    return;
-  }
+  // Esc always stops everything, wherever the focus is: it's the key to reach for when sound has to
+  // stop now. The app's <details> are disclosure sections left open on purpose, not menus, and the
+  // disclosure pattern gives Escape no meaning, so there is nothing for it to close first.
   e.preventDefault();
   run(action);
 }
