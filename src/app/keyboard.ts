@@ -55,8 +55,14 @@ function onKeyDown(e: KeyboardEvent): void {
     targetRole: target?.getAttribute('role') ?? null,
   });
   if (!action) return;
-  // Escape still closes an open menu or dialog first.
-  if (action === 'stop-all' && target?.closest('dialog[open], details[open] > summary')) return;
+  // Inside an open menu, Escape closes the menu (back to its toggle) rather than stopping playback.
+  const menu = action === 'stop-all' ? target?.closest('details[open]') : null;
+  if (menu instanceof HTMLDetailsElement) {
+    e.preventDefault();
+    menu.open = false;
+    menu.querySelector('summary')?.focus();
+    return;
+  }
   e.preventDefault();
   run(action);
 }

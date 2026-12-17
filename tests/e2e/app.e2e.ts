@@ -67,6 +67,14 @@ describe('playback', () => {
     await page.keyboard.press(']');
     await page.keyboard.press('}');
     await expect.poll(async () => Number(await tempo.inputValue())).toBe(before + 11);
+    // Inside an open menu, Escape closes the menu and leaves the tabla playing.
+    const menu = page.locator('details.more').first();
+    await menu.locator('summary').click();
+    expect(await menu.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(true);
+    await page.keyboard.press('Escape');
+    expect(await menu.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(false);
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('SUMMARY');
+    expect(await page.getByRole('button', { name: 'Stop tabla' }).count()).toBe(1);
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Play tabla' }).waitFor();
     expect(errors).toEqual([]);

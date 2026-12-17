@@ -58,7 +58,7 @@ doesn't run them. To use a Chromium that's already installed instead, give its p
 | Key | Does |
 | --- | --- |
 | Space | Play or pause everything |
-| Esc | Stop everything |
+| Esc | Stop everything (in an open menu, close the menu) |
 | M | Mute or unmute the master output |
 | 1 / 2 | Start or stop the tanpura / the tabla |
 | `]` / `[` | Tabla tempo up / down by 1 |
