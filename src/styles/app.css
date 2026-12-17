@@ -135,7 +135,8 @@ h3 {
   :root:not([data-layout='compact']) .studio {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  :root:not([data-layout='compact']) .studio > .master {
+  :root:not([data-layout='compact']) .studio > .master,
+  :root:not([data-layout='compact']) .studio > .presets {
     grid-column: 1 / -1;
   }
   :root:not([data-layout='compact']) .settings {
@@ -147,7 +148,8 @@ h3 {
 :root[data-layout='studio'] .studio {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-:root[data-layout='studio'] .studio > .master {
+:root[data-layout='studio'] .studio > .master,
+:root[data-layout='studio'] .studio > .presets {
   grid-column: 1 / -1;
 }
 
@@ -196,6 +198,8 @@ h3 {
   margin: 0;
   color: var(--muted);
   font-size: 0.92rem;
+  /* Notes quote names, which can be one long word. */
+  overflow-wrap: anywhere;
 }
 
 .note--error {
@@ -250,6 +254,18 @@ h3 {
   user-select: none;
   -webkit-tap-highlight-color: transparent;
   transition: background-color 0.15s, border-color 0.15s, transform 0.08s;
+}
+
+/* A label that can be long (it holds a name): wraps inside the button rather than spilling out. */
+.btn__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.btn--wrap {
+  max-width: 100%;
+  padding-block: 8px;
 }
 
 .btn:hover {
@@ -800,6 +816,7 @@ code {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--text);
   font-size: 0.92rem;
@@ -1059,4 +1076,140 @@ code {
 
 :root[data-motion='reduce'] .beats__light {
   box-shadow: none;
+}
+
+/* ---------- Presets, thekas, backup ---------- */
+
+.input {
+  min-height: var(--tap);
+  width: 100%;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg-deep);
+  color: var(--text);
+  font: inherit;
+}
+
+.input--short {
+  width: 8em;
+}
+
+.input::placeholder {
+  color: #8f8573;
+}
+
+.editor__notation {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.editor {
+  grid-column: 1 / -1;
+}
+
+.note--error {
+  color: var(--danger);
+}
+
+.note--ok {
+  color: var(--ok);
+}
+
+.tag--own {
+  color: var(--ok);
+  border-color: #5d7f52;
+}
+
+.presets__save {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.presets__save .input {
+  flex: 1 1 220px;
+  width: auto;
+}
+
+.presets__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+}
+
+.preset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg-deep);
+  min-width: 0;
+}
+
+.preset__main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.preset__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.preset__name {
+  font-weight: 700;
+  color: var(--ivory);
+  overflow-wrap: anywhere;
+}
+
+.preset__summary {
+  font-size: 0.82rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.preset__more summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  color: var(--gold);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.preset__actions,
+.preset__rename {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.preset__rename .input {
+  flex: 1 1 180px;
+  width: auto;
+}
+
+.file-button {
+  position: relative;
+}
+
+.file-button:focus-within {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.problems {
+  margin: 0;
+  padding-left: 1.2em;
 }

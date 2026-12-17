@@ -1,9 +1,10 @@
 import { useSignal } from '@preact/signals';
-import { useEffect } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
 import { engine, engineState } from '../app/engine';
 import { BUILD } from '../build-info';
 import { engineStatusText } from '../components/EngineStatus';
 import { Segmented } from '../components/Segmented';
+import { StorageWarning } from '../components/StorageWarning';
 import { Switch } from '../components/Switch';
 import {
   installAvailable,
@@ -15,7 +16,10 @@ import {
   type StorageInfo,
 } from '../services/platform';
 import { offlineReady } from '../pwa/register';
-import { resetSettings, settings, settingsSaved, updateSettings } from '../state/store';
+import { ImportError, MAX_IMPORT_BYTES, TOO_LARGE, describeRejected, makeBackup, makeThekaFile, mergeLibraries, parseImport, type ParsedImport } from '../state/backup';
+import { datedName, saveTextFile } from '../services/files';
+import type { Rejected } from '../state/library';
+import { library, replaceLibrary, resetSettings, settings, updateSettings } from '../state/store';
 import type { LatencyPreference, LayoutPreference, MotionPreference } from '../state/settings';
 
 function formatBytes(n: number | null): string {
@@ -129,6 +133,129 @@ function StorageSection() {
   );
 }
 
+function BackupSection() {
+  const pending = useSignal<ParsedImport | null>(null);
+  const message = useSignal('');
+  const skipped = useSignal<readonly Rejected[]>([]);
+  /** Which file read is current: a slower, earlier read must not replace a later one. */
+  const reading = useRef(0);
+  const lib = library.value;
+
+  const exportFile = async (kind: 'backup' | 'thekas') => {
+    const data = kind === 'backup' ? makeBackup(settings.peek(), library.peek()) : makeThekaFile(library.peek().thekas);
+    const result = await saveTextFile(datedName(kind === 'backup' ? 'sursangat-backup' : 'sursangat-thekas'), JSON.stringify(data, null, 2));
+    if (result !== 'cancelled') message.value = kind === 'backup' ? 'Backup saved.' : 'Thekas saved.';
+  };
+
+  const readFile = async (file: File) => {
+    const token = ++reading.current;
+    skipped.value = [];
+    pending.value = null;
+    message.value = 'Reading the file…';
+    try {
+      // Refuse a huge file before reading it: reading alone could take a phone's memory.
+      if (file.size > MAX_IMPORT_BYTES) throw new ImportError(TOO_LARGE);
+      const text = await file.text();
+      if (token !== reading.current) return;
+      const parsed = parseImport(text);
+      pending.value = parsed;
+      skipped.value = parsed.rejected;
+      const { presets, thekas } = parsed.library;
+      message.value = `Found ${presets.length} preset${presets.length === 1 ? '' : 's'} and ${thekas.length} theka${thekas.length === 1 ? '' : 's'}${parsed.settings ? ', plus settings' : ''}.`;
+    } catch (e) {
+      if (token !== reading.current) return;
+      message.value = e instanceof ImportError ? e.message : "The file couldn't be read.";
+    }
+  };
+
+  const add = () => {
+    const p = pending.value;
+    if (!p) return;
+    const merged = mergeLibraries(library.peek(), p.library);
+    replaceLibrary(merged.library);
+    skipped.value = [...skipped.value, ...merged.rejected];
+    message.value = `Added ${merged.added.presets} preset${merged.added.presets === 1 ? '' : 's'} and ${merged.added.thekas} theka${merged.added.thekas === 1 ? '' : 's'}.`;
+    pending.value = null;
+  };
+
+  const restore = () => {
+    const p = pending.value;
+    if (!p || !window.confirm('Replace all your presets, thekas and settings with the backup?')) return;
+    replaceLibrary(p.library);
+    if (p.settings) {
+      const restored = p.settings;
+      updateSettings(() => restored);
+    }
+    message.value = 'Backup restored.';
+    pending.value = null;
+  };
+
+  return (
+    <section class="panel" aria-labelledby="backup-title">
+      <h2 id="backup-title" class="panel__title">
+        Backup and restore
+      </h2>
+      <p class="note">
+        Save your settings, {lib.presets.length} preset{lib.presets.length === 1 ? '' : 's'} and{' '}
+        {lib.thekas.length} theka{lib.thekas.length === 1 ? '' : 's'} as a file, to move them to
+        another device or keep them safe.
+      </p>
+      <div class="actions">
+        <button type="button" class="btn btn--primary" onClick={() => void exportFile('backup')}>
+          Save backup
+        </button>
+        <button type="button" class="btn" disabled={lib.thekas.length === 0} onClick={() => void exportFile('thekas')}>
+          Save my thekas only
+        </button>
+        <label class="btn file-button">
+          Open a file…
+          <input
+            type="file"
+            accept="application/json,.json"
+            class="visually-hidden"
+            onChange={(e) => {
+              const input = e.currentTarget as HTMLInputElement;
+              const file = input.files?.[0];
+              input.value = '';
+              if (file) void readFile(file);
+            }}
+          />
+        </label>
+      </div>
+      {pending.value && (
+        <div class="actions">
+          <button type="button" class="btn btn--primary" onClick={add}>
+            Add to my presets and thekas
+          </button>
+          {pending.value.kind === 'backup' && (
+            <button type="button" class="btn btn--danger" onClick={restore}>
+              Restore everything from it
+            </button>
+          )}
+          <button type="button" class="btn" onClick={() => {
+              reading.current += 1;
+              pending.value = null;
+              skipped.value = [];
+              message.value = '';
+            }}>
+            Cancel
+          </button>
+        </div>
+      )}
+      <p class="note" role="status">
+        {message.value}
+      </p>
+      {skipped.value.length > 0 && (
+        <ul class="note problems">
+          {describeRejected(skipped.value).map((p, i) => (
+            <li key={i}>{p}</li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function InstallSection() {
   if (isStandalone()) {
     return (
@@ -175,14 +302,7 @@ export function SettingsScreen() {
         <h1 class="topbar__title">Settings</h1>
         <span />
       </header>
-      {!settingsSaved.value && (
-        <div class="banner banner--warn" role="alert">
-          <span>
-            Changes can't be saved on this device right now (storage is full or blocked, as in
-            private browsing). They'll be lost when the app closes.
-          </span>
-        </div>
-      )}
+      <StorageWarning />
       <main class="settings">
         <section class="panel" aria-labelledby="audio-title">
           <h2 id="audio-title" class="panel__title">
@@ -239,6 +359,7 @@ export function SettingsScreen() {
         </section>
 
         <StorageSection />
+        <BackupSection />
         <InstallSection />
 
         <section class="panel" aria-labelledby="about-title">

@@ -4,7 +4,7 @@ import { BAYAN_TUNE_LIMIT, teepAvailable, tablaPitch, type TablaConfig } from '.
 import { layaFor } from '../../music/tabla/tempo';
 import { noteLabel } from '../../music/tuning/pitch';
 import { reducedMotion } from '../../services/motion';
-import { settings, updateSettings } from '../../state/store';
+import { findTheka, settings, updateSettings, userThekas } from '../../state/store';
 import { Slider } from '../Slider';
 import { Switch } from '../Switch';
 import { BeatDisplay } from './BeatDisplay';
@@ -22,7 +22,7 @@ export function TablaPanel() {
   const { playing, starting } = engineState.value;
   const isPlaying = playing.has('tabla');
   const isStarting = starting.has('tabla');
-  const theka = thekaById(t.thekaId) ?? thekaById(DEFAULT_THEKA_ID)!;
+  const theka = findTheka(t.thekaId) ?? thekaById(DEFAULT_THEKA_ID)!;
   const laya = layaFor(t.tempo, t.layaThresholds);
   const canTeep = teepAvailable(tonic);
   const { dayanHz, bayanHz } = tablaPitch(tonic, cents, t.teep, t.bayanTune);
@@ -68,7 +68,7 @@ export function TablaPanel() {
           value={theka.id}
           onChange={(e) => {
             const id = (e.currentTarget as HTMLSelectElement).value;
-            if (thekaById(id)) update(() => ({ thekaId: id }));
+            if (findTheka(id)) update(() => ({ thekaId: id }));
           }}
         >
           {THEKA_GROUPS.map((g) => (
@@ -83,25 +83,43 @@ export function TablaPanel() {
               })}
             </optgroup>
           ))}
+          {userThekas.value.length > 0 && (
+            <optgroup label="My thekas">
+              {userThekas.value.map((th) => (
+                <option key={th.id} value={th.id}>
+                  {th.name} ({th.parsed.matras.length})
+                </option>
+              ))}
+            </optgroup>
+          )}
         </select>
         <p class="theka-info">
           <span>
             {theka.taal} · {theka.parsed.matras.length} matras ({theka.parsed.vibhags.map((v) => v.matras.length).join('+')})
           </span>
-          <span class={`tag ${theka.provenance === 'practice' ? 'tag--practice' : 'tag--traditional'}`}>
-            {theka.provenance === 'practice' ? 'Practice pattern' : 'Traditional theka'}
-          </span>
+          {theka.number === '' ? (
+            <span class="tag tag--own">My theka</span>
+          ) : (
+            <span class={`tag ${theka.provenance === 'practice' ? 'tag--practice' : 'tag--traditional'}`}>
+              {theka.provenance === 'practice' ? 'Practice pattern' : 'Traditional theka'}
+            </span>
+          )}
         </p>
-        {theka.note && <p class="note">{theka.note}</p>}
-        <button type="button" class="btn btn--small" onClick={() => update(() => ({ tempo: theka.defaultTempo }))}>
-          Use suggested tempo ({theka.defaultTempo})
-        </button>
+        {theka.note && theka.number !== '' && <p class="note">{theka.note}</p>}
+        <div class="actions">
+          <button type="button" class="btn btn--small" onClick={() => update(() => ({ tempo: theka.defaultTempo }))}>
+            Use suggested tempo ({theka.defaultTempo})
+          </button>
+          <a class="btn btn--small" href="#thekas">
+            My thekas
+          </a>
+        </div>
       </div>
 
       <BeatDisplay
         reduceMotion={reducedMotion.value}
         theka={theka}
-        resolve={(parsed) => THEKAS.find((x) => x.parsed === parsed)}
+        resolve={(parsed) => THEKAS.find((x) => x.parsed === parsed) ?? userThekas.value.find((x) => x.parsed === parsed)}
         laya={laya}
         showBols={t.showBols}
         playing={isPlaying}

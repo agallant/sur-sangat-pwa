@@ -21,11 +21,6 @@ const DAMP_CLOSED = 0.008;
 const MAX_JITTER_S = 0.006;
 /** Time constant of the glide to a new playback rate when the drums are retuned. */
 const RETUNE_GLIDE_S = 0.03;
-/**
- * Slack on a voice's estimated natural end, so rounding and the browser's own timing never make a
- * voice that is still sounding look finished. Treating a just-finished voice as live is harmless.
- */
-const END_SLACK_S = 0.02;
 
 type Drum = 'dayan' | 'bayan';
 
@@ -35,19 +30,8 @@ interface Voice {
   bufferHz: number;
   detune: number;
   start: number;
-  /** Buffer length in seconds, and the playback rate it is (heading to be) played at. */
-  duration: number;
-  rate: number;
-  /** At `posTime` playback had reached `pos` seconds into the buffer (tracks rate changes). */
-  posTime: number;
-  pos: number;
   /** The stop already scheduled by a damping or a cancel, or Infinity if none. */
   stopAt: number;
-}
-
-/** When a voice falls silent: where its buffer runs out at its rate, or its scheduled stop. */
-function endOf(v: Voice): number {
-  return Math.min(v.posTime + (v.duration - v.pos) / v.rate + END_SLACK_S, v.stopAt);
 }
 
 interface Sample {
@@ -212,8 +196,7 @@ export class TablaInstrument implements Instrument {
 
     const source = ctx.createBufferSource();
     source.buffer = sample.buffer;
-    const rate = (targetHz / sample.hz) * detune;
-    source.playbackRate.value = rate;
+    source.playbackRate.value = (targetHz / sample.hz) * detune;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(Math.max(0, Math.min(1.2, level)), time);
     source.connect(gain);
@@ -224,10 +207,6 @@ export class TablaInstrument implements Instrument {
       bufferHz: sample.hz,
       detune,
       start: time,
-      duration: sample.buffer.duration,
-      rate,
-      posTime: time,
-      pos: 0,
       stopAt: Infinity,
     };
     source.start(time);
@@ -238,18 +217,25 @@ export class TablaInstrument implements Instrument {
     this.voices[drum].add(voice);
   }
 
-  /** Damps every stroke of `drum` that starts before `time`, from `time` on. */
+  /**
+   * Damps every stroke of `drum` that starts before `time`, from `time` on.
+   *
+   * Every voice still in the set counts as sounding: a voice leaves the set when its source
+   * reports that it ended. No end time is estimated from the buffer length and playback rate,
+   * because retuning glides the rate and any estimate can come out early. Damping a voice that
+   * has just ended is harmless.
+   */
   private damp(drum: Drum, time: number, timeConstant: number): void {
     for (const v of this.voices[drum]) {
-      const end = endOf(v);
-      if (v.start >= time || end <= time) continue;
-      // Never stretch a fade past the stroke's end (an earlier damping may already have set a
-      // stop): the fade must reach silence before the source stops, or it would cut off.
-      const tc = Math.min(timeConstant, (end - time) / 8);
+      if (v.start >= time || v.stopAt <= time) continue;
+      // Never stretch a fade past a stop an earlier damping already set: the fade must reach
+      // silence before the source stops, or it would cut off. (A buffer that runs out by itself
+      // ends silent, so a fade outlasting it is fine.)
+      const tc = Math.min(timeConstant, (v.stopAt - time) / 8);
       v.gain.gain.cancelScheduledValues(time);
       v.gain.gain.setTargetAtTime(0, time, tc);
       const stopAt = time + tc * 8;
-      if (stopAt < end) {
+      if (stopAt < v.stopAt) {
         stopSource(v.source, stopAt);
         v.stopAt = stopAt;
       }
@@ -272,20 +258,9 @@ export class TablaInstrument implements Instrument {
     for (const drum of ['dayan', 'bayan'] as const) {
       const hz = drum === 'dayan' ? this.dayanHz : this.bayanHz;
       for (const v of this.voices[drum]) {
-        if (endOf(v) <= now) continue;
-        const rate = (hz / v.bufferHz) * v.detune;
-        smoothSet(v.source.playbackRate, rate, now, RETUNE_GLIDE_S);
-        // A new rate moves where the buffer runs out (lower plays longer): track it so stop and
-        // later retuning still reach the voice. A queued voice hasn't started reading yet.
-        if (now > v.posTime) {
-          v.pos += (now - v.posTime) * v.rate;
-          v.posTime = now;
-        }
-        // The rate glides there exponentially, so the playhead ends up (old − new) × τ behind
-        // where an instant change would put it; only the part of the glide after the voice
-        // starts counts. Shift the position by that, so the end estimate follows the glide.
-        v.pos += (v.rate - rate) * RETUNE_GLIDE_S * Math.exp(-(v.posTime - now) / RETUNE_GLIDE_S);
-        v.rate = rate;
+        // Everything not yet stopped, however the rate has moved its natural end (see `damp`).
+        if (v.stopAt <= now) continue;
+        smoothSet(v.source.playbackRate, (hz / v.bufferHz) * v.detune, now, RETUNE_GLIDE_S);
       }
     }
   }

@@ -88,8 +88,14 @@ export function section(v: unknown): Json {
   return isObject(v) ? v : {};
 }
 
-/** Returns a complete, valid settings object from any input, keeping every valid field. */
-export function sanitizeSettings(input: unknown): AppSettings {
+const builtInTheka = (id: string) => thekaById(id) !== undefined;
+
+/**
+ * Returns a complete, valid settings object from any input, keeping every valid field.
+ * `knownTheka` decides which theka ids exist (built-in ones by default; the store adds the
+ * player's own).
+ */
+export function sanitizeSettings(input: unknown, knownTheka: (id: string) => boolean = builtInTheka): AppSettings {
   const o = section(input);
   const d = DEFAULT_SETTINGS;
   const display = section(o.display);
@@ -102,7 +108,7 @@ export function sanitizeSettings(input: unknown): AppSettings {
       cents: Math.round(readNumber(section(o.pitch).cents, d.pitch.cents, -FINE_TUNE_LIMIT_CENTS, FINE_TUNE_LIMIT_CENTS)),
     },
     tanpura: { ...sanitizeTanpura(o.tanpura), mix: readMix(section(o.tanpura).mix, d.tanpura.mix) },
-    tabla: { ...sanitizeTabla(o.tabla, (id) => thekaById(id) !== undefined), mix: readMix(section(o.tabla).mix, d.tabla.mix) },
+    tabla: { ...sanitizeTabla(o.tabla, knownTheka), mix: readMix(section(o.tabla).mix, d.tabla.mix) },
     display: {
       layout: readEnum(display.layout, ['auto', 'compact', 'studio'] as const, d.display.layout),
       motion: readEnum(display.motion, ['system', 'reduce', 'full'] as const, d.display.motion),

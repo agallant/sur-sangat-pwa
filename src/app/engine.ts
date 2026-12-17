@@ -9,7 +9,7 @@ import { workerStringRenderer } from '../instruments/tanpura/renderer';
 import { DEFAULT_THEKA_ID, thekaById } from '../music/tabla/catalog';
 import { tablaPitch } from '../music/tabla/config';
 import { tonicHz } from '../music/tuning/pitch';
-import { settings } from '../state/store';
+import { findTheka, settings } from '../state/store';
 
 const clocks = new Set<LookaheadClock>();
 
@@ -56,7 +56,7 @@ effect(() => {
 effect(() => {
   const { mix, ...config } = settings.value.tabla;
   engine.setChannel('tabla', mix);
-  tabla.setTheka((thekaById(config.thekaId) ?? thekaById(DEFAULT_THEKA_ID)!).parsed);
+  tabla.setTheka((findTheka(config.thekaId) ?? thekaById(DEFAULT_THEKA_ID)!).parsed);
   tabla.setConfig(config);
 });
 

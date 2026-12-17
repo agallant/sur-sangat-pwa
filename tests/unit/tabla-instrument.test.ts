@@ -307,6 +307,26 @@ describe('TablaInstrument', () => {
     expect(fade?.time).toBeCloseTo(stopAt, 9);
   });
 
+  it('reaches a ringing stroke after it is retuned up and then down near its end', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 10, variation: 0 }, parseTheka('Ge', ['X']));
+    inst.start(0);
+    run(0.1);
+    const ge = ctx.sources[0]!;
+    const r0 = ge.playbackRate.value;
+    inst.setPitch(277, 104 * 2 ** (7 / 12));
+    const r1 = ge.playbackRate.value;
+    // Just before an instant +7 change would have run the buffer out, retune down 7 semitones.
+    const instantEnd = 0.1 + (ge.buffer!.duration - 0.1 * r0) / r1;
+    run(instantEnd - 0.005 - ctx.currentTime);
+    inst.setPitch(277, 104 * 2 ** (-7 / 12));
+    expect(ge.playbackRate.value).toBeCloseTo(r0 * 2 ** (-7 / 12), 6);
+    run(0.02);
+    const stopAt = ctx.currentTime;
+    inst.stop(stopAt);
+    const fade = (ge.connections[0] as FakeGain).gain.events.filter((e) => e.type === 'target').at(-1);
+    expect(fade?.time).toBeCloseTo(stopAt, 9);
+  });
+
   it('can play after attach even if the pitch changed during the first render', async () => {
     let calls = 0;
     const inline = inlineStrokeRenderer();
