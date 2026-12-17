@@ -2,8 +2,12 @@ import { effect, signal } from '@preact/signals';
 import { AudioContextManager } from '../audio/AudioContextManager';
 import { AudioEngine, type EngineSnapshot } from '../audio/AudioEngine';
 import { LookaheadClock, WorkerTicker } from '../audio/scheduling/LookaheadClock';
+import { TablaInstrument } from '../instruments/tabla/TablaInstrument';
+import { workerStrokeRenderer } from '../instruments/tabla/renderer';
 import { TanpuraInstrument } from '../instruments/tanpura/TanpuraInstrument';
-import { WorkerRenderer } from '../instruments/tanpura/renderer';
+import { workerStringRenderer } from '../instruments/tanpura/renderer';
+import { DEFAULT_THEKA_ID, thekaById } from '../music/tabla/catalog';
+import { tablaPitch } from '../music/tabla/config';
 import { tonicHz } from '../music/tuning/pitch';
 import { settings } from '../state/store';
 
@@ -23,8 +27,11 @@ export const engine = new AudioEngine(
   settings.peek().master,
 );
 
-export const tanpura = new TanpuraInstrument(new WorkerRenderer(), makeClock);
+export const tanpura = new TanpuraInstrument(workerStringRenderer(), makeClock);
 engine.register(tanpura, settings.peek().tanpura.mix);
+
+export const tabla = new TablaInstrument(workerStrokeRenderer(), makeClock);
+engine.register(tabla, settings.peek().tabla.mix);
 
 /** Engine state for the UI: status, what is playing, what was interrupted. */
 export const engineState = signal<EngineSnapshot>(engine.snapshot());
@@ -40,6 +47,17 @@ effect(() => {
   const { mix, ...config } = settings.value.tanpura;
   engine.setChannel('tanpura', mix);
   tanpura.setConfig(config);
+});
+effect(() => {
+  const { pitch, tabla: t } = settings.value;
+  const { dayanHz, bayanHz } = tablaPitch(pitch.tonic, pitch.cents, t.teep, t.bayanTune);
+  tabla.setPitch(dayanHz, bayanHz);
+});
+effect(() => {
+  const { mix, ...config } = settings.value.tabla;
+  engine.setChannel('tabla', mix);
+  tabla.setTheka((thekaById(config.thekaId) ?? thekaById(DEFAULT_THEKA_ID)!).parsed);
+  tabla.setConfig(config);
 });
 
 if (typeof document !== 'undefined') {

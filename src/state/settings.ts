@@ -1,3 +1,5 @@
+import { thekaById } from '../music/tabla/catalog';
+import { DEFAULT_TABLA, sanitizeTabla, type TablaConfig } from '../music/tabla/config';
 import { DEFAULT_TANPURA, sanitizeTanpura, type TanpuraConfig } from '../music/tanpura/config';
 import { FINE_TUNE_LIMIT_CENTS, clampTonic } from '../music/tuning/pitch';
 import { clamp } from '../utils/math';
@@ -32,6 +34,7 @@ export interface AppSettings {
   /** Shared by every instrument, as on the reference device. */
   pitch: PitchSettings;
   tanpura: TanpuraConfig & { mix: MixSettings };
+  tabla: TablaConfig & { mix: MixSettings };
   display: {
     layout: LayoutPreference;
     motion: MotionPreference;
@@ -50,6 +53,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // C#3 (138.6 Hz): a common tonic for male voices. Female voices usually sit around G#3–A#3.
   pitch: { tonic: 49, cents: 0 },
   tanpura: { ...DEFAULT_TANPURA, mix: { volume: 75, muted: false } },
+  tabla: { ...DEFAULT_TABLA, mix: { volume: 85, muted: false } },
   display: { layout: 'auto', motion: 'system' },
   audio: { latency: 'playback', pauseWhenHidden: false },
 };
@@ -98,6 +102,7 @@ export function sanitizeSettings(input: unknown): AppSettings {
       cents: Math.round(readNumber(section(o.pitch).cents, d.pitch.cents, -FINE_TUNE_LIMIT_CENTS, FINE_TUNE_LIMIT_CENTS)),
     },
     tanpura: { ...sanitizeTanpura(o.tanpura), mix: readMix(section(o.tanpura).mix, d.tanpura.mix) },
+    tabla: { ...sanitizeTabla(o.tabla, (id) => thekaById(id) !== undefined), mix: readMix(section(o.tabla).mix, d.tabla.mix) },
     display: {
       layout: readEnum(display.layout, ['auto', 'compact', 'studio'] as const, d.display.layout),
       motion: readEnum(display.motion, ['system', 'reduce', 'full'] as const, d.display.motion),

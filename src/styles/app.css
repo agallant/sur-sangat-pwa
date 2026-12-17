@@ -786,3 +786,277 @@ code {
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
+
+/* ---------- Tabla ---------- */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.theka-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0;
+  color: var(--text);
+  font-size: 0.92rem;
+}
+
+.tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--line);
+}
+
+.tag--traditional {
+  color: var(--gold);
+  border-color: var(--gold-deep);
+}
+
+.tag--practice {
+  color: #ffd9b8;
+  border-color: var(--saffron);
+}
+
+.btn--small {
+  align-self: flex-start;
+  font-size: 0.88rem;
+  padding: 0 12px;
+}
+
+.beats {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 12px;
+  background: radial-gradient(90% 120% at 50% 0%, #33291c 0%, #1c1915 70%);
+  border: 1px solid var(--line);
+}
+
+.beats__status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.beats__light {
+  --pulse: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--gold) calc(25% + 75% * var(--pulse)), #2b251d);
+  box-shadow: 0 0 calc(14px * var(--pulse)) calc(2px * var(--pulse)) rgba(232, 160, 70, 0.8);
+}
+
+.beats__light.is-sam {
+  background: color-mix(in srgb, var(--saffron) calc(25% + 75% * var(--pulse)), #2b251d);
+}
+
+.beats__vibhags {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 8px;
+}
+
+.vibhag {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding-left: 6px;
+  border-left: 2px solid var(--line);
+}
+
+.vibhag--sam {
+  border-left-color: var(--saffron);
+}
+
+.vibhag--khali {
+  border-left-style: dashed;
+}
+
+.vibhag__marker {
+  min-width: 1.2em;
+  font-family: var(--serif);
+  font-weight: 700;
+  color: var(--gold);
+  line-height: 1.6;
+}
+
+.vibhag--sam .vibhag__marker {
+  color: var(--saffron);
+}
+
+.vibhag--khali .vibhag__marker {
+  color: var(--muted);
+}
+
+.vibhag__matras {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.matra {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.6em;
+  min-height: 2.6em;
+  padding: 2px 4px;
+  border-radius: 8px;
+  background: var(--bg-deep);
+  border: 1px solid var(--line);
+  transition: background-color 0.06s, border-color 0.06s;
+}
+
+.matra__num {
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.matra__bols {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ivory);
+  white-space: nowrap;
+}
+
+.matra.is-current {
+  background: #4a3a1f;
+  border-color: var(--gold);
+}
+
+.vibhag--sam .matra:first-child.is-current {
+  background: #5a2f17;
+  border-color: var(--saffron);
+}
+
+.tempo {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tempo__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.laya {
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.laya__range {
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.tempo__readout {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.tempo__readout .btn--icon {
+  font-size: 1rem;
+  min-width: 48px;
+}
+
+.tempo__value {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.1;
+}
+
+.tempo__number {
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--ivory);
+  font-variant-numeric: tabular-nums;
+}
+
+.tempo__unit {
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.tempo__range {
+  width: 100%;
+  min-height: var(--tap);
+  accent-color: var(--gold);
+}
+
+.tempo__meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-deep);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.chip.is-on {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* With reduced motion the beat light still marks the beat, but without the glow. */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) .beats__light {
+    box-shadow: none;
+  }
+}
+
+:root[data-motion='reduce'] .beats__light {
+  box-shadow: none;
+}

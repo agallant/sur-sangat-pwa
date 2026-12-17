@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LookaheadClock } from '../../src/audio/scheduling/LookaheadClock';
 import { TanpuraInstrument } from '../../src/instruments/tanpura/TanpuraInstrument';
-import { InlineRenderer, runSliced, type StringRenderer } from '../../src/instruments/tanpura/renderer';
+import { runSliced } from '../../src/audio/render/OfflineRenderer';
+import { inlineStringRenderer, type StringRenderer } from '../../src/instruments/tanpura/renderer';
 import { renderTanpuraString, tanpuraStringSteps } from '../../src/instruments/tanpura/synth';
 import { DEFAULT_TANPURA, type TanpuraConfig } from '../../src/music/tanpura/config';
 import { FakeAudioContext, type FakeBufferSource, type FakeGain } from '../fakes/fakeAudioContext';
 import { ManualTicker } from '../fakes/manualTicker';
 
-async function setup(config: Partial<TanpuraConfig> = {}, sa = 200, renderer: StringRenderer = new InlineRenderer()) {
+async function setup(config: Partial<TanpuraConfig> = {}, sa = 200, renderer: StringRenderer = inlineStringRenderer()) {
   // A low sample rate keeps the rendering fast in tests.
   const ctx = new FakeAudioContext({ sampleRate: 8000 });
   ctx.state = 'running';
@@ -118,7 +119,7 @@ describe('TanpuraInstrument', () => {
   it('tunes the first string to Pa, Ma or Ni', async () => {
     const expected = { pa: 150, ma: 200 * (2 / 3), ni: 187.5 };
     for (const first of ['pa', 'ma', 'ni'] as const) {
-      const inline = new InlineRenderer();
+      const inline = inlineStringRenderer();
       const render = vi.spyOn(inline, 'render');
       const { inst, run, ctx } = await setup({ firstString: first, speed: 60 }, 200, inline);
       const hz = render.mock.calls.flatMap(([params]) => params.map((p) => p.hz));
@@ -199,7 +200,7 @@ describe('TanpuraInstrument', () => {
 
   it('can play after attach even if the pitch changed during the first render', async () => {
     let calls = 0;
-    const inline = new InlineRenderer();
+    const inline = inlineStringRenderer();
     const slow: StringRenderer = {
       async render(params) {
         calls++;

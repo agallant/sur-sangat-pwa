@@ -1,0 +1,358 @@
+import { describe, expect, it } from 'vitest';
+import { resolveStrokes } from '../../src/music/tabla/bols';
+import { THEKAS, THEKA_GROUPS, THEKA_SPECS, thekaById } from '../../src/music/tabla/catalog';
+import { DEFAULT_TABLA, sanitizeTabla, tablaPitch, teepAvailable } from '../../src/music/tabla/config';
+import { NotationError, formatTheka, parseMatra, parseTheka } from '../../src/music/tabla/notation';
+import { TaalSequencer, type StrokeEvent } from '../../src/music/tabla/sequencer';
+import {
+  DEFAULT_LAYA_THRESHOLDS,
+  TEMPO_MAX,
+  TEMPO_MIN,
+  clampTempo,
+  layaFor,
+  layaRange,
+  sanitizeLayaThresholds,
+} from '../../src/music/tabla/tempo';
+import { tonicHz } from '../../src/music/tuning/pitch';
+
+const TEEN = parseTheka('Dha Dhin Dhin Dha | Dha Dhin Dhin Dha | Dha Tin Tin Ta | Ta Dhin Dhin Dha', ['X', '2', '0', '3']);
+
+describe('theka notation', () => {
+  it('parses vibhags, matras and markers', () => {
+    expect(TEEN.matras).toHaveLength(16);
+    expect(TEEN.vibhagStarts).toEqual([0, 4, 8, 12]);
+    expect(TEEN.vibhags.map((v) => v.marker)).toEqual(['X', '2', '0', '3']);
+    expect(TEEN.matras[9]!.bols).toEqual([{ bol: 'Tin', emphasis: 'normal' }]);
+  });
+
+  it('splits compound bols into strokes within one matra', () => {
+    expect(parseMatra('TiRaKiTa').bols.map((b) => b.bol)).toEqual(['Ti', 'Ra', 'Ki', 'Ta']);
+    expect(parseMatra('DhaGe').bols.map((b) => b.bol)).toEqual(['Dha', 'Ge']);
+    expect(parseMatra('S-Dha').bols.map((b) => b.bol)).toEqual([null, 'Dha']);
+  });
+
+  it('reads rests, accents and soft strokes, and normalizes spelling', () => {
+    expect(parseMatra('S').bols).toEqual([{ bol: null, emphasis: 'normal' }]);
+    expect(parseMatra('-').bols).toEqual([{ bol: null, emphasis: 'normal' }]);
+    expect(parseMatra('Dha^').bols).toEqual([{ bol: 'Dha', emphasis: 'accent' }]);
+    expect(parseMatra('dhin_').bols).toEqual([{ bol: 'Dhin', emphasis: 'soft' }]);
+  });
+
+  it('rejects mistakes with a readable message', () => {
+    expect(() => parseMatra('Xyz')).toThrow(NotationError);
+    expect(() => parseTheka('Dha Dhin | Na', ['X'])).toThrow(/2 vibhags but 1 markers/);
+    expect(() => parseTheka('Dha | Na', ['2', 'X'])).toThrow(/first vibhag/);
+    expect(() => parseTheka('Dha | Na', ['X', 'X'])).toThrow(/Only the first/);
+    expect(() => parseTheka('Dha || Na', ['X', '0', '2'])).toThrow(/at least one matra/);
+    expect(() => parseTheka('S S | S', ['X', '0'])).toThrow(/no strokes/);
+    expect(() => parseTheka('Dha | Na', ['X', 'Q'])).toThrow(/marker/);
+  });
+
+  it('formats back to notation that parses to the same theka', () => {
+    for (const t of THEKAS) {
+      const text = formatTheka(t.parsed);
+      expect(parseTheka(text, t.markers)).toEqual(t.parsed);
+    }
+  });
+});
+
+describe('bols to strokes', () => {
+  it('maps the basic bols to dayan and bayan strokes', () => {
+    expect(resolveStrokes(['Dha'], 0)).toEqual({ dayan: 'na', bayan: 'ge' });
+    expect(resolveStrokes(['Dhin'], 0)).toEqual({ dayan: 'tin', bayan: 'ge' });
+    expect(resolveStrokes(['Tin'], 0)).toEqual({ dayan: 'tin', bayan: null });
+    expect(resolveStrokes(['Na'], 0)).toEqual({ dayan: 'na', bayan: null });
+    expect(resolveStrokes(['Tu'], 0)).toEqual({ dayan: 'tun', bayan: null });
+    expect(resolveStrokes(['Ka'], 0)).toEqual({ dayan: null, bayan: 'ka' });
+    expect(resolveStrokes(['Ge'], 0)).toEqual({ dayan: null, bayan: 'ge' });
+    expect(resolveStrokes([null], 0)).toEqual({ dayan: null, bayan: null });
+  });
+
+  it('plays Ti and Ta as closed strokes in fast phrases', () => {
+    const tirakita = ['Ti', 'Ra', 'Ki', 'Ta'];
+    expect(tirakita.map((_, i) => resolveStrokes(tirakita, i))).toEqual([
+      { dayan: 'te', bayan: null },
+      { dayan: 'ra', bayan: null },
+      { dayan: null, bayan: 'ka' },
+      { dayan: 'te', bayan: null },
+    ]);
+    // On its own, "Ti" (as in Jhaptaal's "Ti Na") is the open Tin stroke.
+    expect(resolveStrokes(['Ti'], 0).dayan).toBe('tin');
+    expect(resolveStrokes(['Ta'], 0).dayan).toBe('na');
+  });
+});
+
+describe('tempo and laya', () => {
+  it('clamps tempo to 10–600 whole matras per minute', () => {
+    expect(clampTempo(5)).toBe(TEMPO_MIN);
+    expect(clampTempo(1000)).toBe(TEMPO_MAX);
+    expect(clampTempo(99.6)).toBe(100);
+    expect(clampTempo(Number.NaN)).toBe(80);
+  });
+
+  it('classifies laya by the default thresholds', () => {
+    expect(layaFor(10)).toBe('ati-vilambit');
+    expect(layaFor(29)).toBe('ati-vilambit');
+    expect(layaFor(30)).toBe('vilambit');
+    expect(layaFor(69)).toBe('vilambit');
+    expect(layaFor(70)).toBe('madhya');
+    expect(layaFor(159)).toBe('madhya');
+    expect(layaFor(160)).toBe('drut');
+    expect(layaFor(600)).toBe('drut');
+  });
+
+  it('uses custom thresholds and reports ranges', () => {
+    expect(layaFor(50, [40, 90, 200])).toBe('vilambit');
+    expect(layaFor(95, [40, 90, 200])).toBe('madhya');
+    expect(layaRange('madhya')).toEqual({ min: 70, max: 159 });
+    expect(layaRange('ati-vilambit')).toEqual({ min: 10, max: 29 });
+    expect(layaRange('drut')).toEqual({ min: 160, max: null });
+  });
+
+  it('accepts only increasing in-range thresholds', () => {
+    expect(sanitizeLayaThresholds([40, 90, 200])).toEqual([40, 90, 200]);
+    expect(sanitizeLayaThresholds([90, 40, 200])).toEqual(DEFAULT_LAYA_THRESHOLDS);
+    expect(sanitizeLayaThresholds([10, 40, 200])).toEqual(DEFAULT_LAYA_THRESHOLDS);
+    expect(sanitizeLayaThresholds([40, 90, 700])).toEqual(DEFAULT_LAYA_THRESHOLDS);
+    expect(sanitizeLayaThresholds('x')).toEqual(DEFAULT_LAYA_THRESHOLDS);
+  });
+});
+
+describe('theka catalog', () => {
+  it('has the 60 entries numbered as on the reference device', () => {
+    const numbers = THEKA_SPECS.map((t) => Number(t.number));
+    const expected = [
+      ...Array.from({ length: 17 }, (_, i) => i),
+      ...Array.from({ length: 6 }, (_, i) => 20 + i),
+      ...Array.from({ length: 4 }, (_, i) => 30 + i),
+      ...Array.from({ length: 8 }, (_, i) => 40 + i),
+      ...Array.from({ length: 10 }, (_, i) => 50 + i),
+      ...Array.from({ length: 15 }, (_, i) => 60 + i),
+    ];
+    expect(numbers).toEqual(expected);
+    expect(THEKAS).toHaveLength(60);
+    expect(new Set(THEKAS.map((t) => t.id)).size).toBe(60);
+    expect(THEKA_GROUPS.flatMap((g) => g.ids)).toEqual(THEKAS.map((t) => t.id));
+  });
+
+  it('gives each taal its standard matra count', () => {
+    const counts: Record<string, number> = {
+      Teentaal: 16,
+      Tilwada: 16,
+      'Addha Teentaal': 16,
+      Deepchandi: 14,
+      Dhamar: 14,
+      'Ada Chautal': 14,
+      Jhoomra: 14,
+      Rupak: 7,
+      Teevra: 7,
+      Ektaal: 12,
+      Chautal: 12,
+      Jhaptaal: 10,
+      Sooltaal: 10,
+      Keherwa: 8,
+      Dadra: 6,
+      Jat: 16,
+    };
+    for (const t of THEKAS) {
+      if (t.taal in counts) expect(t.parsed.matras.length, t.name).toBe(counts[t.taal]);
+    }
+  });
+
+  it('marks every entry traditional or practice, and explains each practice pattern', () => {
+    for (const t of THEKAS) {
+      expect(['traditional', 'practice']).toContain(t.provenance);
+      if (t.provenance === 'practice') expect(t.note, t.name).toMatch(/practice pattern/i);
+      expect(t.defaultTempo).toBeGreaterThanOrEqual(TEMPO_MIN);
+      expect(t.defaultTempo).toBeLessThanOrEqual(TEMPO_MAX);
+    }
+    expect(thekaById('t00')!.notation).toBe('Dha Dhin Dhin Dha | Dha Dhin Dhin Dha | Dha Tin Tin Ta | Ta Dhin Dhin Dha');
+    expect(thekaById('t00')!.provenance).toBe('traditional');
+    expect(thekaById('t20')!.parsed.vibhags[0]!.marker).toBe('0'); // Rupak: sam on khali
+  });
+});
+
+function collect(seq: TaalSequencer, until: number, step = 0.05) {
+  const strokes: StrokeEvent[] = [];
+  const beats: ReturnType<TaalSequencer['advance']>['beats'] = [];
+  for (let t = step; t <= until + 1e-9; t += step) {
+    const out = seq.advance(t);
+    strokes.push(...out.strokes);
+    beats.push(...out.beats);
+  }
+  return { strokes, beats };
+}
+
+describe('TaalSequencer', () => {
+  it('places one matra every 60/tempo seconds, starting at sam', () => {
+    const seq = new TaalSequencer(TEEN, 120, 1);
+    const { beats, strokes } = collect(seq, 9);
+    expect(beats[0]).toMatchObject({ time: 1, matra: 0, cycle: 0, marker: 'X' });
+    beats.forEach((b, i) => expect(b.time).toBeCloseTo(1 + i * 0.5, 9));
+    expect(strokes[0]).toMatchObject({ bol: 'Dha', dayan: 'na', bayan: 'ge', matra: 0 });
+    expect(beats[8]!.marker).toBe('0');
+    expect(beats[1]!.marker).toBeNull();
+  });
+
+  it('wraps to sam after the last matra and counts cycles', () => {
+    const seq = new TaalSequencer(TEEN, 600, 0);
+    const { beats } = collect(seq, 3.3);
+    expect(beats[16]).toMatchObject({ matra: 0, cycle: 1 });
+    expect(beats[32]).toMatchObject({ matra: 0, cycle: 2 });
+  });
+
+  it('divides a matra evenly among its bols, and skips rests', () => {
+    const theka = parseTheka('TiRaKiTa S-Dha | Na', ['X', '0']);
+    const seq = new TaalSequencer(theka, 60, 0);
+    const { strokes } = collect(seq, 2.9);
+    expect(strokes.slice(0, 6).map((s) => [s.bol, s.time])).toEqual([
+      ['Ti', 0],
+      ['Ra', 0.25],
+      ['Ki', 0.5],
+      ['Ta', 0.75],
+      ['Dha', 1.5],
+      ['Na', 2],
+    ]);
+  });
+
+  it('never drifts, however long it plays', () => {
+    const seq = new TaalSequencer(TEEN, 137, 0);
+    // About 3 hours, in scheduler-sized steps.
+    let last = null as null | { time: number; matra: number; cycle: number };
+    for (let t = 0.1; t < 3 * 3600; t += 0.1) {
+      const { beats } = seq.advance(t);
+      if (beats.length) last = beats[beats.length - 1]!;
+    }
+    const index = last!.cycle * 16 + last!.matra;
+    expect(last!.time).toBeCloseTo((index * 60) / 137, 6);
+  });
+
+  it('changes tempo smoothly while playing, without restarting the cycle', () => {
+    const seq = new TaalSequencer(TEEN, 60, 0);
+    const first = collect(seq, 2.5);
+    expect(first.beats.map((b) => b.time)).toEqual([0, 1, 2]);
+    seq.setTempo(120, 2.5);
+    const later = seq.advance(5);
+    // Beat 3 was due at 3.0 at the old tempo; half a beat had passed at 2.5, so it now lands at 2.75.
+    expect(later.beats[0]).toMatchObject({ matra: 3 });
+    expect(later.beats[0]!.time).toBeCloseTo(2.75, 9);
+    expect(later.beats[1]!.time).toBeCloseTo(3.25, 9);
+    expect(later.beats[1]!.matra).toBe(4);
+  });
+
+  it('keeps strokes already scheduled when the tempo changes', () => {
+    const seq = new TaalSequencer(TEEN, 60, 0);
+    seq.advance(3.2); // matras 0–3 scheduled (the last at 3.0)
+    seq.setTempo(30, 1); // "now" is behind what was scheduled
+    const { beats } = seq.advance(10);
+    // The next beat follows the last scheduled one (3.0) by the new matra length, 2 s.
+    expect(beats[0]!.time).toBeCloseTo(5, 9);
+  });
+
+  it('switches theka at the next matra, starting from its sam', () => {
+    const seq = new TaalSequencer(TEEN, 60, 0);
+    seq.advance(1.5);
+    const dadra = parseTheka('Dha Dhi Na | Dha Ti Na', ['X', '0']);
+    seq.setTheka(dadra);
+    const { beats } = seq.advance(4.5);
+    expect(beats.map((b) => [b.time, b.matra, b.bols.join('')])).toEqual([
+      [2, 0, 'Dha'],
+      [3, 1, 'Dhi'],
+      [4, 2, 'Na'],
+    ]);
+    // A switch mid-cycle starts a new cycle, and the beats say which theka they belong to.
+    expect(beats[0]!.cycle).toBe(1);
+    expect(beats.every((b) => b.theka === dadra)).toBe(true);
+  });
+
+  it('counts a switch at the end of a cycle as one new cycle, not two', () => {
+    const seq = new TaalSequencer(TEEN, 60, 0);
+    seq.advance(15.5); // matra 16 (at 15 s) is scheduled; the cycle has wrapped
+    const dadra = parseTheka('Dha Dhi Na | Dha Ti Na', ['X', '0']);
+    seq.setTheka(dadra);
+    const { beats } = seq.advance(16.5);
+    expect(beats).toHaveLength(1);
+    expect(beats[0]).toMatchObject({ time: 16, matra: 0, cycle: 1 });
+    expect(beats[0]!.theka).toBe(dadra);
+  });
+
+  it('stays on the current theka when another is chosen and then the current one again', () => {
+    const a = parseTheka('TiRaKiTa Dha | Na Na', ['X', '0']);
+    const b = parseTheka('Dha Dhi Na', ['X']);
+    const seq = new TaalSequencer(a, 60, 0);
+    seq.advance(0.3); // inside the compound first matra, so a switch has to wait
+    seq.setTheka(b);
+    seq.setTheka(a);
+    const { beats } = seq.advance(6);
+    expect(beats.length).toBeGreaterThan(4);
+    expect(beats.every((x) => x.theka === a)).toBe(true);
+  });
+
+  it('keeps the current matra length true after a tempo change, for the beat display', () => {
+    const seq = new TaalSequencer(TEEN, 60, 0);
+    const { beats } = collect(seq, 2.2);
+    const current = beats.at(-1)!;
+    expect(current).toMatchObject({ time: 2, duration: 1 });
+    seq.setTempo(120, 2.5);
+    // Half the matra was left at 2.5 s; at double speed it ends at 2.75 s.
+    expect(current.duration).toBeCloseTo(0.75, 9);
+    const next = seq.advance(3).beats[0]!;
+    expect(next.time).toBeCloseTo(current.time + current.duration, 9);
+    expect(next.duration).toBeCloseTo(0.5, 9);
+  });
+
+  it('plays sam strongest and fillers softer', () => {
+    const seq = new TaalSequencer(parseTheka('Dha DhaGe | Na^ Na_', ['X', '0']), 60, 0);
+    const { strokes } = collect(seq, 3.9);
+    const v = Object.fromEntries(strokes.slice(0, 5).map((s, i) => [i, s.velocity]));
+    expect(v[0]).toBe(1); // sam
+    expect(v[2]).toBeLessThan(v[1]!); // "Ge", the second bol of a matra
+    expect(v[3]).toBeGreaterThan(v[4]!); // accented vs soft
+  });
+});
+
+describe('tabla config and pitch', () => {
+  it('tunes the dayan to Sa, an octave up with teep for low tonics', () => {
+    const c3 = tonicHz(48);
+    expect(tablaPitch(48, 0, false, 0).dayanHz).toBeCloseTo(c3, 6);
+    expect(tablaPitch(48, 0, true, 0).dayanHz).toBeCloseTo(c3 * 2, 6);
+    // Above F#3, teep doesn't apply.
+    expect(teepAvailable(54)).toBe(true);
+    expect(teepAvailable(55)).toBe(false);
+    expect(tablaPitch(60, 0, true, 0).dayanHz).toBeCloseTo(tonicHz(60), 6);
+  });
+
+  it('keeps the bayan in the bass register near Pa, and follows its tuning', () => {
+    for (let midi = 48; midi <= 66; midi++) {
+      const { dayanHz, bayanHz } = tablaPitch(midi, 0, true, 0);
+      expect(bayanHz).toBeGreaterThanOrEqual(70);
+      expect(bayanHz).toBeLessThan(140);
+      // Pa of the dayan, in some octave.
+      const octaves = Math.log2((dayanHz * 1.5) / bayanHz);
+      expect(octaves).toBeCloseTo(Math.round(octaves), 9);
+    }
+    const base = tablaPitch(49, 0, true, 0).bayanHz;
+    expect(tablaPitch(49, 0, true, 2).bayanHz / base).toBeCloseTo(2 ** (2 / 12), 9);
+  });
+
+  it('sanitizes stored config, falling back per field', () => {
+    const known = (id: string) => thekaById(id) !== undefined;
+    expect(sanitizeTabla(undefined, known)).toEqual(DEFAULT_TABLA);
+    const c = sanitizeTabla({ thekaId: 'nope', tempo: 9999, dayan: -5, bayanTune: 3.4, teep: 'yes', layaThresholds: [40, 80, 200] }, known);
+    expect(c).toMatchObject({ thekaId: 't00', tempo: 600, dayan: 0, bayanTune: 3, teep: DEFAULT_TABLA.teep, layaThresholds: [40, 80, 200] });
+    expect(sanitizeTabla({ thekaId: 't40' }, known).thekaId).toBe('t40');
+  });
+});
+
+describe('docs/TAALS.md', () => {
+  it('lists every catalog entry with its matra count and source', async () => {
+    const { readFileSync } = await import('node:fs');
+    const doc = readFileSync(new URL('../../docs/TAALS.md', import.meta.url), 'utf8');
+    for (const t of THEKAS) {
+      const row = doc.split('\n').find((l) => l.startsWith(`| ${t.number} | ${t.name} |`));
+      expect(row, t.name).toBeDefined();
+      expect(row).toContain(`| ${t.parsed.matras.length} (`);
+      expect(row).toContain(t.provenance === 'traditional' ? '| Traditional |' : '| Practice |');
+    }
+  });
+});

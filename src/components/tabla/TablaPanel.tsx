@@ -1,0 +1,165 @@
+import { engine, engineState, tabla } from '../../app/engine';
+import { DEFAULT_THEKA_ID, THEKAS, THEKA_GROUPS, thekaById } from '../../music/tabla/catalog';
+import { BAYAN_TUNE_LIMIT, teepAvailable, tablaPitch, type TablaConfig } from '../../music/tabla/config';
+import { layaFor } from '../../music/tabla/tempo';
+import { noteLabel } from '../../music/tuning/pitch';
+import { reducedMotion } from '../../services/motion';
+import { settings, updateSettings } from '../../state/store';
+import { Slider } from '../Slider';
+import { Switch } from '../Switch';
+import { BeatDisplay } from './BeatDisplay';
+import { TempoControl } from './TempoControl';
+
+type TablaSettings = TablaConfig & { mix: { volume: number; muted: boolean } };
+
+function update(change: (t: TablaSettings) => Partial<TablaSettings>) {
+  updateSettings((s) => ({ ...s, tabla: { ...s.tabla, ...change(s.tabla) } }));
+}
+
+export function TablaPanel() {
+  const t = settings.value.tabla;
+  const { tonic, cents } = settings.value.pitch;
+  const { playing, starting } = engineState.value;
+  const isPlaying = playing.has('tabla');
+  const isStarting = starting.has('tabla');
+  const theka = thekaById(t.thekaId) ?? thekaById(DEFAULT_THEKA_ID)!;
+  const laya = layaFor(t.tempo, t.layaThresholds);
+  const canTeep = teepAvailable(tonic);
+  const { dayanHz, bayanHz } = tablaPitch(tonic, cents, t.teep, t.bayanTune);
+
+  return (
+    <section class="panel instrument" aria-labelledby="tabla-title">
+      <div class="panel__head">
+        <h2 id="tabla-title" class="panel__title">
+          Tabla
+        </h2>
+        <span class={`badge ${isPlaying ? 'badge--running' : isStarting ? 'badge--starting' : 'badge--idle'}`} role="status">
+          <span class="badge__dot" aria-hidden="true" />
+          {isPlaying ? 'Playing' : isStarting ? 'Preparing drums…' : 'Stopped'}
+        </span>
+      </div>
+
+      <div class="instrument__transport">
+        <button
+          type="button"
+          class={`btn btn--play${isPlaying ? ' is-playing' : ''}`}
+          aria-pressed={isPlaying}
+          onClick={() => void engine.toggle('tabla')}
+        >
+          {isPlaying || isStarting ? 'Stop tabla' : 'Play tabla'}
+        </button>
+        <button
+          type="button"
+          class={`btn btn--toggle${t.mix.muted ? ' is-on' : ''}`}
+          aria-pressed={t.mix.muted}
+          onClick={() => update((c) => ({ mix: { ...c.mix, muted: !c.mix.muted } }))}
+        >
+          {t.mix.muted ? 'Muted' : 'Mute'}
+        </button>
+      </div>
+
+      <div class="field">
+        <label class="slider__label" for="theka-select">
+          Theka
+        </label>
+        <select
+          id="theka-select"
+          class="select"
+          value={theka.id}
+          onChange={(e) => {
+            const id = (e.currentTarget as HTMLSelectElement).value;
+            if (thekaById(id)) update(() => ({ thekaId: id }));
+          }}
+        >
+          {THEKA_GROUPS.map((g) => (
+            <optgroup key={g.label} label={g.label}>
+              {g.ids.map((id) => {
+                const th = THEKAS.find((x) => x.id === id)!;
+                return (
+                  <option key={id} value={id}>
+                    {th.number} · {th.name} ({th.parsed.matras.length}){th.provenance === 'practice' ? ' · practice' : ''}
+                  </option>
+                );
+              })}
+            </optgroup>
+          ))}
+        </select>
+        <p class="theka-info">
+          <span>
+            {theka.taal} · {theka.parsed.matras.length} matras ({theka.parsed.vibhags.map((v) => v.matras.length).join('+')})
+          </span>
+          <span class={`tag ${theka.provenance === 'practice' ? 'tag--practice' : 'tag--traditional'}`}>
+            {theka.provenance === 'practice' ? 'Practice pattern' : 'Traditional theka'}
+          </span>
+        </p>
+        {theka.note && <p class="note">{theka.note}</p>}
+        <button type="button" class="btn btn--small" onClick={() => update(() => ({ tempo: theka.defaultTempo }))}>
+          Use suggested tempo ({theka.defaultTempo})
+        </button>
+      </div>
+
+      <BeatDisplay
+        reduceMotion={reducedMotion.value}
+        theka={theka}
+        resolve={(parsed) => THEKAS.find((x) => x.parsed === parsed)}
+        laya={laya}
+        showBols={t.showBols}
+        playing={isPlaying}
+        now={() => engine.context?.currentTime ?? null}
+        beats={() => tabla.recentBeats()}
+      />
+
+      <TempoControl
+        tempo={t.tempo}
+        thresholds={t.layaThresholds}
+        matras={theka.parsed.matras.length}
+        onChange={(tempo) => update(() => ({ tempo }))}
+      />
+
+      <Slider
+        label="Tabla volume"
+        value={t.mix.volume}
+        min={0}
+        max={100}
+        onChange={(volume) => update((c) => ({ mix: { ...c.mix, volume } }))}
+      />
+
+      <details class="more">
+        <summary>Drums and tuning</summary>
+        <div class="more__body">
+          <Slider label="Dayan (right drum) level" value={t.dayan} min={0} max={100} onChange={(dayan) => update(() => ({ dayan }))} />
+          <Slider label="Bayan (left drum) level" value={t.bayan} min={0} max={100} onChange={(bayan) => update(() => ({ bayan }))} />
+          <Slider
+            label="Bayan tuning"
+            value={t.bayanTune}
+            min={-BAYAN_TUNE_LIMIT}
+            max={BAYAN_TUNE_LIMIT}
+            onChange={(bayanTune) => update(() => ({ bayanTune: Math.round(bayanTune) }))}
+            format={(v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} st · ${bayanHz.toFixed(0)} Hz`}
+          />
+          <Switch
+            label="Teep (tabla an octave higher)"
+            checked={t.teep && canTeep}
+            disabled={!canTeep}
+            onChange={(teep) => update(() => ({ teep }))}
+          />
+          <p class="note">
+            Dayan tuned to Sa at {dayanHz.toFixed(1)} Hz.{' '}
+            {canTeep
+              ? 'Teep lifts the tabla an octave for low tonics, where it would otherwise sound very deep.'
+              : `Teep is for tonics up to ${noteLabel(54)}; at ${noteLabel(tonic)} the tabla already sits in its natural range.`}
+          </p>
+          <Slider
+            label="Natural variation"
+            value={t.variation}
+            min={0}
+            max={100}
+            onChange={(variation) => update(() => ({ variation }))}
+            format={(v) => (v === 0 ? 'off (exact)' : String(v))}
+          />
+          <Switch label="Show bols" checked={t.showBols} onChange={(showBols) => update(() => ({ showBols }))} />
+        </div>
+      </details>
+    </section>
+  );
+}

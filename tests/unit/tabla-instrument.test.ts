@@ -1,0 +1,398 @@
+import { describe, expect, it, vi } from 'vitest';
+import { AudioContextManager } from '../../src/audio/AudioContextManager';
+import { AudioEngine } from '../../src/audio/AudioEngine';
+import { LookaheadClock } from '../../src/audio/scheduling/LookaheadClock';
+import { STROKE_VARIANTS, TablaInstrument, type StrokeRenderer } from '../../src/instruments/tabla/TablaInstrument';
+import { inlineStrokeRenderer } from '../../src/instruments/tabla/renderer';
+import { InlineRenderer } from '../../src/audio/render/OfflineRenderer';
+import { renderStroke, strokeDuration, strokeSteps, type StrokeKind } from '../../src/instruments/tabla/strokes';
+import { TanpuraInstrument } from '../../src/instruments/tanpura/TanpuraInstrument';
+import { inlineStringRenderer } from '../../src/instruments/tanpura/renderer';
+import { BAYAN_STROKES, DAYAN_STROKES } from '../../src/music/tabla/bols';
+import { thekaById } from '../../src/music/tabla/catalog';
+import { DEFAULT_TABLA, type TablaConfig } from '../../src/music/tabla/config';
+import { parseTheka } from '../../src/music/tabla/notation';
+import { FakeAudioContext, type FakeBufferSource, type FakeGain } from '../fakes/fakeAudioContext';
+import { ManualTicker } from '../fakes/manualTicker';
+
+const SR = 8000;
+
+function energy(x: Float32Array, from: number, to: number): number {
+  let e = 0;
+  for (let i = Math.floor(from * SR); i < Math.min(x.length, Math.floor(to * SR)); i++) e += x[i]! * x[i]!;
+  return e;
+}
+
+describe('renderStroke', () => {
+  it('is deterministic, finite, starts and ends silent', () => {
+    for (const stroke of ['na', 'tin', 'tun', 'te', 'ra', 'ge', 'ka'] as StrokeKind[]) {
+      const p = { stroke, hz: 277, sampleRate: SR, seed: 5 };
+      const a = renderStroke(p);
+      expect(a).toEqual(renderStroke(p));
+      expect(a.length).toBe(Math.floor(strokeDuration(stroke) * SR));
+      expect(Math.abs(a[0]!)).toBe(0);
+      expect(Math.abs(a[a.length - 1]!)).toBe(0);
+      expect(a.every(Number.isFinite)).toBe(true);
+      expect(Math.max(...a.map(Math.abs))).toBeGreaterThan(0.3);
+    }
+  });
+
+  it('renders the same samples in steps, pausing between modes', () => {
+    const p = { stroke: 'na' as const, hz: 277, sampleRate: SR, seed: 4 };
+    const steps = strokeSteps(p);
+    let pauses = 0;
+    let r = steps.next();
+    while (!r.done) {
+      pauses++;
+      r = steps.next();
+    }
+    expect(pauses).toBeGreaterThan(3);
+    expect(r.value).toEqual(renderStroke(p));
+  });
+
+  it('varies between seeds', () => {
+    const p = { stroke: 'na' as const, hz: 277, sampleRate: SR };
+    expect(renderStroke({ ...p, seed: 1 })).not.toEqual(renderStroke({ ...p, seed: 2 }));
+  });
+
+  it('lets open strokes ring and damps closed ones', () => {
+    const tin = renderStroke({ stroke: 'tin', hz: 277, sampleRate: SR, seed: 1 });
+    const te = renderStroke({ stroke: 'te', hz: 277, sampleRate: SR, seed: 1 });
+    const ge = renderStroke({ stroke: 'ge', hz: 100, sampleRate: SR, seed: 1 });
+    const ka = renderStroke({ stroke: 'ka', hz: 100, sampleRate: SR, seed: 1 });
+    // Share of the energy after the first 150 ms.
+    const tail = (x: Float32Array) => energy(x, 0.15, 3) / energy(x, 0, 3);
+    expect(tail(tin)).toBeGreaterThan(0.3);
+    expect(tail(ge)).toBeGreaterThan(0.3);
+    expect(tail(te)).toBeLessThan(0.02);
+    expect(tail(ka)).toBeLessThan(0.02);
+  });
+
+  it('sounds at the drum pitch (the dayan is tuned)', () => {
+    const hz = 250; // a whole number of cycles in the analysis window
+    const x = renderStroke({ stroke: 'tun', hz, sampleRate: SR, seed: 1 });
+    const power = (f: number) => {
+      let re = 0;
+      let im = 0;
+      const start = Math.floor(0.2 * SR);
+      const n = 1600;
+      for (let j = 0; j < n; j++) {
+        const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * j) / n);
+        re += x[start + j]! * w * Math.cos((2 * Math.PI * f * j) / SR);
+        im += x[start + j]! * w * Math.sin((2 * Math.PI * f * j) / SR);
+      }
+      return re * re + im * im;
+    };
+    expect(power(hz)).toBeGreaterThan(power(hz * 1.5) * 20);
+    expect(power(hz)).toBeGreaterThan(power(hz * 0.75) * 20);
+  });
+});
+
+async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')!.parsed, renderer: StrokeRenderer = inlineStrokeRenderer()) {
+  const ctx = new FakeAudioContext({ sampleRate: SR });
+  ctx.state = 'running';
+  const ticker = new ManualTicker();
+  const inst = new TablaInstrument(renderer, (c) => new LookaheadClock(() => c.currentTime, ticker, { lookahead: 0.2 }));
+  inst.setPitch(277, 104);
+  inst.setTheka(theka);
+  inst.setConfig({ ...DEFAULT_TABLA, ...config });
+  const out = ctx.createGain();
+  await inst.attach(ctx as unknown as AudioContext, out as unknown as AudioNode);
+  const run = (seconds: number) => {
+    for (let t = 0; t < seconds; t += 0.025) {
+      ctx.advance(0.025);
+      ticker.fire();
+    }
+  };
+  return { ctx, inst, run, ticker, out };
+}
+
+/** Which drum a source plays through: its gain goes to the dayan or bayan bus. */
+function busOf(src: FakeBufferSource): unknown {
+  const gain = src.connections[0] as FakeGain;
+  return gain.connections[0];
+}
+
+describe('TablaInstrument', () => {
+  it('prepares every stroke before it plays', async () => {
+    const { inst } = await setup();
+    expect(inst.ready).toBe(true);
+  });
+
+  it('plays the theka in time, with both drums on Dha', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 });
+    inst.start(0.1);
+    run(2.05);
+    const starts = ctx.sources.map((s) => s.startedAt!);
+    // Matras at 0.1, 0.6, 1.1, 1.6, 2.1 (Dha Dhin Dhin Dha Dha): two strokes each.
+    expect(starts.slice(0, 10)).toEqual([0.1, 0.1, 0.6, 0.6, 1.1, 1.1, 1.6, 1.6, 2.1, 2.1]);
+    const buses = new Set(ctx.sources.slice(0, 2).map(busOf));
+    expect(buses.size).toBe(2); // dayan and bayan
+    expect(inst.recentBeats()[0]).toMatchObject({ time: 0.1, matra: 0, marker: 'X' });
+  });
+
+  it('humanizes slightly when variation is on, never early', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 100 });
+    inst.start(0.1);
+    run(4);
+    const beats = inst.recentBeats();
+    for (const s of ctx.sources) {
+      const nearest = beats.reduce((best, b) => (Math.abs(b.time - s.startedAt!) < Math.abs(best - s.startedAt!) ? b.time : best), Infinity);
+      expect(s.startedAt! - nearest).toBeGreaterThanOrEqual(0);
+      expect(s.startedAt! - nearest).toBeLessThanOrEqual(0.0061);
+    }
+    expect(new Set(ctx.sources.map((s) => s.playbackRate.value)).size).toBeGreaterThan(2);
+  });
+
+  it('changes tempo while playing without a restart or a gap', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0 });
+    inst.start(0);
+    run(1.5);
+    inst.setConfig({ ...DEFAULT_TABLA, tempo: 240, variation: 0 });
+    run(2);
+    const times = inst.recentBeats().map((b) => b.time);
+    const matras = inst.recentBeats().map((b) => b.matra);
+    expect(matras.slice(0, 6)).toEqual([0, 1, 2, 3, 4, 5]); // carries on counting
+    const gaps = times.slice(1).map((t, i) => t - times[i]!);
+    expect(gaps[0]).toBeCloseTo(1, 6);
+    // Once the new tempo applies, matras are 0.25 s apart; no gap is longer than the old one.
+    expect(gaps[gaps.length - 1]).toBeCloseTo(0.25, 6);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(1 + 1e-9);
+    expect(ctx.sources.length).toBeGreaterThan(8);
+  });
+
+  it('damps a ringing stroke when the same drum is struck again', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 }, parseTheka('Tin Te', ['X']));
+    inst.start(0);
+    run(0.4); // schedules Te at 0.5
+    const tin = ctx.sources[0]!;
+    expect(tin.stoppedAt).not.toBeNull();
+    expect(tin.stoppedAt!).toBeLessThan(0.6);
+  });
+
+  it('sets dayan and bayan levels independently', async () => {
+    const { ctx, inst, run } = await setup({ dayan: 100, bayan: 0, variation: 0 });
+    inst.start(0);
+    run(0.1);
+    // The first matra is Dha: the dayan stroke, then the bayan stroke.
+    const [dayan, bayan] = ctx.sources.map((s) => busOf(s) as FakeGain);
+    expect(dayan!.gain.value).toBe(1);
+    expect(bayan!.gain.value).toBe(0);
+    inst.setConfig({ ...DEFAULT_TABLA, dayan: 50, bayan: 100 });
+    expect(dayan!.gain.value).toBeCloseTo(0.25, 9); // audio taper: (50/100)^2
+    expect(bayan!.gain.value).toBe(1);
+  });
+
+  it('retunes to a new pitch at once and re-renders in the background', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 });
+    inst.start(0);
+    run(0.1);
+    inst.setPitch(277 * 2 ** (2 / 12), 104);
+    run(0.6);
+    const dayanBus = busOf(ctx.sources[0]!);
+    const dayan = ctx.sources.filter((s) => busOf(s) === dayanBus);
+    // The stroke that was ringing glides to the new pitch; later strokes start on it.
+    expect(dayan[0]!.playbackRate.events.some((e) => e.type === 'target')).toBe(true);
+    for (const s of dayan) expect(s.playbackRate.value).toBeCloseTo(2 ** (2 / 12), 9);
+    expect(dayan.length).toBeGreaterThan(1);
+  });
+
+  it('stops scheduling on stop and lets the drums ring out briefly', async () => {
+    const { ctx, inst, run, ticker } = await setup({ tempo: 120 });
+    inst.start(0);
+    run(1);
+    inst.stop(ctx.currentTime);
+    expect(inst.playing).toBe(false);
+    expect(ticker.running).toBe(false);
+    const count = ctx.sources.length;
+    run(2);
+    expect(ctx.sources.length).toBe(count);
+    expect(inst.recentBeats().every((b) => b.time < ctx.currentTime)).toBe(true);
+  });
+
+  it('keeps the stop fade of a ringing stroke inside its remaining lifetime', async () => {
+    // Tin at 0 rings; Te queued for 0.25 has already set Tin's quick damping and earlier stop.
+    const { ctx, inst, run } = await setup({ tempo: 240, variation: 0 }, parseTheka('Tin Te', ['X']));
+    inst.start(0);
+    run(0.15);
+    const tin = ctx.sources[0]!;
+    const deadline = tin.stoppedAt!;
+    expect(deadline).toBeLessThan(1);
+    const stopAt = ctx.currentTime;
+    inst.stop(stopAt);
+    const fade = (tin.connections[0] as FakeGain).gain.events.filter((e) => e.type === 'target').at(-1)!;
+    expect(fade.time).toBeCloseTo(stopAt, 9);
+    expect(stopAt + fade.extra! * 8).toBeLessThanOrEqual(tin.stoppedAt! + 1e-9);
+    expect(tin.stoppedAt!).toBeLessThanOrEqual(deadline + 1e-9);
+  });
+
+  it('cancels strokes that were queued for after the stop', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 });
+    inst.start(0);
+    run(0.4); // the lookahead has queued the strokes due at 0.5 s
+    const queued = ctx.sources.filter((s) => s.startedAt! > ctx.currentTime);
+    expect(queued.length).toBeGreaterThan(0);
+    inst.stop(ctx.currentTime);
+    for (const s of queued) {
+      expect(s.stoppedAt).not.toBeNull();
+      expect(s.stoppedAt!).toBeLessThanOrEqual(s.startedAt!);
+    }
+  });
+
+  it('retunes every stroke still ringing, including closed strokes over an open one', async () => {
+    // Na rings; the Ka on the bayan doesn't touch the dayan; Tun keeps ringing beneath them.
+    const { ctx, inst, run } = await setup({ tempo: 240, variation: 0 }, parseTheka('Tun Na Ge Ge', ['X']));
+    inst.start(0);
+    run(0.3);
+    const live = ctx.sources.filter((s) => s.startedAt! <= ctx.currentTime && (s.stoppedAt === null || s.stoppedAt > ctx.currentTime));
+    expect(live.length).toBeGreaterThan(1);
+    const before = live.map((s) => s.playbackRate.value);
+    inst.setPitch(277 * 2 ** (1 / 12), 104 * 2 ** (1 / 12));
+    live.forEach((s, i) => {
+      expect(s.playbackRate.events.some((e) => e.type === 'target')).toBe(true);
+      expect(s.playbackRate.value / before[i]!).toBeCloseTo(2 ** (1 / 12), 6);
+    });
+  });
+
+  it('keeps every stroke playable after many bayan tunings (the cache never drops a needed one)', async () => {
+    const { inst } = await setup();
+    const internals = inst as unknown as { renderBank(): Promise<void>; bank: Map<StrokeKind, unknown[]> };
+    for (const semitones of [1, 2, 3, 4, 5, 6, 7, -1]) {
+      inst.setPitch(277, 104 * 2 ** (semitones / 12));
+      await internals.renderBank();
+    }
+    for (const stroke of [...DAYAN_STROKES, ...BAYAN_STROKES]) {
+      expect(internals.bank.get(stroke), stroke).toHaveLength(STROKE_VARIANTS);
+    }
+    inst.dispose();
+  });
+
+  it('still stops a stroke whose retuning made it ring longer, and keeps retuning it', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 10, variation: 0 }, parseTheka('Ge', ['X']));
+    inst.start(0);
+    run(0.1);
+    const ge = ctx.sources[0]!;
+    const length = ge.buffer!.duration / ge.playbackRate.value;
+    // Seven semitones down plays the buffer about 1.5 times as long.
+    inst.setPitch(277, 104 * 2 ** (-7 / 12));
+    run(length * 1.15 - 0.1);
+    expect(ge.stoppedAt).toBeNull();
+    inst.setPitch(277, 104 * 2 ** (-6 / 12));
+    expect(ge.playbackRate.value).toBeCloseTo(2 ** (-6 / 12), 6);
+    const stopAt = ctx.currentTime;
+    inst.stop(stopAt);
+    const fade = (ge.connections[0] as FakeGain).gain.events.filter((e) => e.type === 'target').at(-1);
+    // The stop fades it (it would have been skipped as already over), within its new length.
+    expect(fade?.time).toBeCloseTo(stopAt, 9);
+    expect(fade!.extra!).toBeGreaterThan(0);
+  });
+
+  it('still stops a stroke just after its end as an instant rate change would have it (the rate glides)', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 10, variation: 0 }, parseTheka('Ge', ['X']));
+    inst.start(0);
+    run(0.1);
+    const ge = ctx.sources[0]!;
+    const r0 = ge.playbackRate.value;
+    const retuneAt = ctx.currentTime;
+    inst.setPitch(277, 104 * 2 ** (7 / 12));
+    const r1 = ge.playbackRate.value;
+    // Where the buffer would run out had the rate jumped at once; with the 30 ms glide it runs
+    // out about (r1 - r0) * 0.03 / r1 seconds later, so a stop just after this must still fade it.
+    const instantEnd = retuneAt + (ge.buffer!.duration - retuneAt * r0) / r1;
+    run(instantEnd + 0.004 - ctx.currentTime);
+    const stopAt = ctx.currentTime;
+    expect(stopAt).toBeGreaterThan(instantEnd);
+    inst.stop(stopAt);
+    const fade = (ge.connections[0] as FakeGain).gain.events.filter((e) => e.type === 'target').at(-1);
+    expect(fade?.time).toBeCloseTo(stopAt, 9);
+  });
+
+  it('can play after attach even if the pitch changed during the first render', async () => {
+    let calls = 0;
+    const inline = inlineStrokeRenderer();
+    const holder: { inst?: TablaInstrument } = {};
+    const slow: StrokeRenderer = {
+      async render(params) {
+        calls++;
+        if (calls === 1) {
+          // The pitch changes while the first render runs, and the re-render outlasts it.
+          holder.inst!.setPitch(290, 108);
+          await new Promise((r) => setTimeout(r, 300));
+        } else {
+          await new Promise((r) => setTimeout(r, 400));
+        }
+        return inline.render(params);
+      },
+      dispose() {},
+    };
+    const ctx = new FakeAudioContext({ sampleRate: SR });
+    ctx.state = 'running';
+    const inst = new TablaInstrument(slow, (c) => new LookaheadClock(() => c.currentTime, new ManualTicker(), { lookahead: 0.2 }));
+    holder.inst = inst;
+    inst.setPitch(277, 104);
+    inst.setTheka(thekaById('t00')!.parsed);
+    inst.setConfig({ ...DEFAULT_TABLA });
+    await inst.attach(ctx as unknown as AudioContext, ctx.createGain() as unknown as AudioNode);
+    expect(inst.ready).toBe(true);
+  });
+});
+
+describe('tabla and tanpura together', () => {
+  it('play independently and simultaneously through the engine', async () => {
+    let ctx: FakeAudioContext | null = null;
+    const tickers: ManualTicker[] = [];
+    const manager = new AudioContextManager(() => {
+      ctx = new FakeAudioContext({ sampleRate: SR });
+      return ctx as unknown as AudioContext;
+    });
+    const engine = new AudioEngine(manager);
+    // Each instrument has its own clock and timer, as in the app.
+    const makeClock = (c: BaseAudioContext) => {
+      const ticker = new ManualTicker();
+      tickers.push(ticker);
+      return new LookaheadClock(() => c.currentTime, ticker, { lookahead: 0.2 });
+    };
+    const tabla = new TablaInstrument(inlineStrokeRenderer(), makeClock);
+    tabla.setTheka(thekaById('t00')!.parsed);
+    const tanpura = new TanpuraInstrument(inlineStringRenderer(), makeClock);
+    engine.register(tabla);
+    engine.register(tanpura);
+
+    expect(await engine.start('tabla')).toBe(true);
+    expect(await engine.start('tanpura')).toBe(true);
+    expect(tabla.playing && tanpura.playing).toBe(true);
+
+    engine.stop('tabla');
+    expect(tabla.playing).toBe(false);
+    expect(tanpura.playing).toBe(true);
+
+    const before = ctx!.sources.length;
+    for (let i = 0; i < 200; i++) {
+      ctx!.advance(0.025);
+      for (const t of tickers) t.fire();
+    }
+    // Only the tanpura keeps adding sounds.
+    expect(ctx!.sources.length).toBeGreaterThan(before);
+    expect(engine.snapshot().playing).toEqual(new Set(['tanpura']));
+  });
+});
+
+describe('InlineRenderer', () => {
+  it('lets the page run between items, even when each item is quick', async () => {
+    const spy = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const renderer = new InlineRenderer<number>(
+        (n) => new Float32Array(n),
+        // eslint-disable-next-line require-yield
+        function* (n) {
+          return new Float32Array(n);
+        },
+      );
+      const out = await renderer.render([1, 2, 3]);
+      expect(out.map((x) => x.length)).toEqual([1, 2, 3]);
+      expect(spy.mock.calls.length).toBeGreaterThanOrEqual(3);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

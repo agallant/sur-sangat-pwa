@@ -1,6 +1,7 @@
 import { EngineStatusBadge } from '../components/EngineStatus';
 import { PitchControl } from '../components/PitchControl';
 import { Slider } from '../components/Slider';
+import { TablaPanel } from '../components/tabla/TablaPanel';
 import { TanpuraPanel } from '../components/tanpura/TanpuraPanel';
 import { engine, engineState } from '../app/engine';
 import { online } from '../services/platform';
@@ -95,20 +96,6 @@ function MasterStrip() {
   );
 }
 
-function ComingNext({ id, title, what }: { id: string; title: string; what: string }) {
-  return (
-    <section class="panel instrument" aria-labelledby={`${id}-title`}>
-      <div class="panel__head">
-        <h2 id={`${id}-title`} class="panel__title">
-          {title}
-        </h2>
-        <span class="badge badge--idle">Not built yet</span>
-      </div>
-      <p class="note">{what}</p>
-    </section>
-  );
-}
-
 export function StudioScreen() {
   return (
     <div class="app">
@@ -133,11 +120,7 @@ export function StudioScreen() {
       <main class="studio">
         <MasterStrip />
         <TanpuraPanel />
-        <ComingNext
-          id="tabla"
-          title="Tabla"
-          what="The tabla (taal library, tempo from 10 to 600 matras a minute, bayan level, teep) is being built and arrives in the next update."
-        />
+        <TablaPanel />
       </main>
     </div>
   );
