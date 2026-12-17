@@ -16,6 +16,7 @@ import {
   thekaChecker,
   toTheka,
   userThekaProblem,
+  withSuffix,
   type Library,
   type Preset,
   type UserTheka,
@@ -157,7 +158,7 @@ export function duplicatePreset(id: string): Preset | null {
   const index = lib.presets.findIndex((p) => p.id === id);
   if (index < 0 || lib.presets.length >= MAX_PRESETS) return null;
   const src = lib.presets[index]!;
-  const copy: Preset = { ...src, id: newId('p-'), name: cleanName(`${src.name} (copy)`, src.name), updatedAt: Date.now() };
+  const copy: Preset = { ...src, id: newId('p-'), name: cleanName(withSuffix(src.name, ' (copy)'), src.name), updatedAt: Date.now() };
   const presets = [...lib.presets];
   presets.splice(index + 1, 0, copy);
   setLibrary({ ...lib, presets });

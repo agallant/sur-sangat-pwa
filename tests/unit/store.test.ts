@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { sanitizeLibrary } from '../../src/state/library';
-import { findTheka, library, renamePreset, savePreset, saveUserTheka, userThekas } from '../../src/state/store';
+import { MAX_NAME_LENGTH, sanitizeLibrary, withSuffix } from '../../src/state/library';
+import { duplicatePreset, findTheka, library, renamePreset, savePreset, saveUserTheka, userThekas } from '../../src/state/store';
 
 const keherwa = { name: 'Mine', taal: 'Keherwa', notation: 'Dha Ge Na Ti | Na Ka Dhi Na', markers: ['X', '0'], defaultTempo: 140 };
 
@@ -35,5 +35,14 @@ describe('store: presets', () => {
     expect(library.peek().presets.find((p) => p.id === preset.id)!.name).toBe('Named');
     expect(renamePreset(preset.id, ' New ')).toBe(true);
     expect(library.peek().presets.find((p) => p.id === preset.id)!.name).toBe('New');
+  });
+
+  it('keeps the copy suffix on a long name, within the name limit', () => {
+    const long = 'W'.repeat(MAX_NAME_LENGTH);
+    expect(withSuffix(long, ' (mine)')).toBe(`${'W'.repeat(MAX_NAME_LENGTH - 7)} (mine)`);
+    expect(withSuffix('Teen 1', ' (mine)')).toBe('Teen 1 (mine)');
+    const copy = duplicatePreset(savePreset(long)!.id)!;
+    expect(copy.name).toHaveLength(MAX_NAME_LENGTH);
+    expect(copy.name.endsWith(' (copy)')).toBe(true);
   });
 });

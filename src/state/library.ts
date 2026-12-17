@@ -47,6 +47,11 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+/** `name` with `suffix` added, shortening the name so the whole still fits the name limit. */
+export function withSuffix(name: string, suffix: string): string {
+  return `${name.slice(0, Math.max(0, MAX_NAME_LENGTH - suffix.length)).trimEnd()}${suffix}`;
+}
+
 export function cleanName(v: unknown, fallback: string): string {
   const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, MAX_NAME_LENGTH) : '';
   return s || fallback;

@@ -4,7 +4,7 @@ import { THEKAS } from '../music/tabla/catalog';
 import { KNOWN_BOLS } from '../music/tabla/bols';
 import { NotationError, parseTheka, type ParsedTheka } from '../music/tabla/notation';
 import { TEMPO_MAX, TEMPO_MIN, clampTempo } from '../music/tabla/tempo';
-import { MAX_NAME_LENGTH, MAX_USER_THEKAS, normalizeNotation, userThekaProblem, type UserTheka } from '../state/library';
+import { MAX_NAME_LENGTH, MAX_USER_THEKAS, normalizeNotation, userThekaProblem, withSuffix, type UserTheka } from '../state/library';
 import { deleteUserTheka, findTheka, library, saveUserTheka, settings, updateSettings } from '../state/store';
 
 interface Draft {
@@ -198,7 +198,7 @@ export function ThekasScreen() {
                   disabled={full}
                   onClick={() =>
                     (editing.value = {
-                      name: `${current.name} (mine)`,
+                      name: withSuffix(current.name, ' (mine)'),
                       taal: current.taal,
                       notation: current.notation,
                       markers: current.markers.join(' '),
