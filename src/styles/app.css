@@ -1182,7 +1182,10 @@ code {
 .preset__more summary {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   min-height: var(--tap);
+  min-width: var(--tap);
+  padding: 0 8px;
   color: var(--gold);
   font-weight: 600;
   cursor: pointer;
@@ -1212,4 +1215,15 @@ code {
 .problems {
   margin: 0;
   padding-left: 1.2em;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 1.8em;
+  padding: 0.1em 0.45em;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-align: center;
 }

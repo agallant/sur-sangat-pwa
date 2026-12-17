@@ -1,6 +1,8 @@
 import { useSignal } from '@preact/signals';
+import { Fragment } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { engine, engineState } from '../app/engine';
+import { SHORTCUTS } from '../app/shortcuts';
 import { BUILD } from '../build-info';
 import { engineStatusText } from '../components/EngineStatus';
 import { Segmented } from '../components/Segmented';
@@ -129,6 +131,29 @@ function StorageSection() {
           {message.value}
         </p>
       )}
+    </section>
+  );
+}
+
+function ShortcutsSection() {
+  return (
+    <section class="panel" aria-labelledby="shortcuts-title">
+      <h2 id="shortcuts-title" class="panel__title">
+        Keyboard shortcuts
+      </h2>
+      <p class="note">With a hardware keyboard. They work anywhere except while typing in a field.</p>
+      <dl class="facts shortcuts">
+        {SHORTCUTS.map((s) => (
+          <Fragment key={s.action}>
+            <dt>
+              {s.keys.map((k) => (
+                <kbd key={k}>{k}</kbd>
+              ))}
+            </dt>
+            <dd>{s.description}</dd>
+          </Fragment>
+        ))}
+      </dl>
     </section>
   );
 }
@@ -360,6 +385,7 @@ export function SettingsScreen() {
 
         <StorageSection />
         <BackupSection />
+        <ShortcutsSection />
         <InstallSection />
 
         <section class="panel" aria-labelledby="about-title">

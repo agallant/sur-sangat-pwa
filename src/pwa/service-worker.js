@@ -65,16 +65,19 @@ sw.addEventListener('fetch', (/** @type {FetchEvent} */ event) => {
     event.respondWith(
       caches
         .open(CACHE)
-        .then((cache) => cache.match(SCOPE))
+        .then((cache) => cache.match(SCOPE, { ignoreVary: true }))
         .then((shell) => shell || fetch(request)),
     );
     return;
   }
 
+  // ignoreVary: a host that sends `Vary: Origin` would otherwise make every script loaded with
+  // `crossorigin` (it carries an Origin header; the precache request didn't) miss the cache, and
+  // fail offline. Precached files are content-hashed, so any stored copy is the right one.
   event.respondWith(
     caches
       .open(CACHE)
-      .then((cache) => cache.match(request, { ignoreSearch: true }))
+      .then((cache) => cache.match(request, { ignoreSearch: true, ignoreVary: true }))
       .then((hit) => hit || fetch(request)),
   );
 });

@@ -4,6 +4,7 @@ import { SettingsScreen } from '../screens/SettingsScreen';
 import { StudioScreen } from '../screens/StudioScreen';
 import { ThekasScreen } from '../screens/ThekasScreen';
 import { settings } from '../state/store';
+import { installShortcuts, shortcutAnnouncement } from './keyboard';
 
 type Screen = 'studio' | 'settings' | 'thekas';
 
@@ -25,6 +26,8 @@ export function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
+  useEffect(() => installShortcuts(), []);
+
   const { layout, motion } = settings.value.display;
   useEffect(() => {
     const root = document.documentElement;
@@ -32,7 +35,13 @@ export function App() {
     root.dataset.motion = motion;
   }, [layout, motion]);
 
-  if (screen.value === 'settings') return <SettingsScreen />;
-  if (screen.value === 'thekas') return <ThekasScreen />;
-  return <StudioScreen />;
+  const view = screen.value === 'settings' ? <SettingsScreen /> : screen.value === 'thekas' ? <ThekasScreen /> : <StudioScreen />;
+  return (
+    <>
+      {view}
+      <p class="visually-hidden" role="status" aria-live="polite">
+        {shortcutAnnouncement.value}
+      </p>
+    </>
+  );
 }
