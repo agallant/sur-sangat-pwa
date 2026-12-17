@@ -4,6 +4,7 @@ import { engine, engineState } from '../app/engine';
 import { BUILD } from '../build-info';
 import { engineStatusText } from '../components/EngineStatus';
 import { Segmented } from '../components/Segmented';
+import { StorageWarning } from '../components/StorageWarning';
 import { Switch } from '../components/Switch';
 import {
   installAvailable,
@@ -15,10 +16,10 @@ import {
   type StorageInfo,
 } from '../services/platform';
 import { offlineReady } from '../pwa/register';
-import { ImportError, describeRejected, makeBackup, makeThekaFile, mergeLibraries, parseImport, type ParsedImport } from '../state/backup';
+import { ImportError, MAX_IMPORT_BYTES, TOO_LARGE, describeRejected, makeBackup, makeThekaFile, mergeLibraries, parseImport, type ParsedImport } from '../state/backup';
 import { datedName, saveTextFile } from '../services/files';
 import type { Rejected } from '../state/library';
-import { library, replaceLibrary, resetSettings, settings, settingsSaved, updateSettings } from '../state/store';
+import { library, replaceLibrary, resetSettings, settings, updateSettings } from '../state/store';
 import type { LatencyPreference, LayoutPreference, MotionPreference } from '../state/settings';
 
 function formatBytes(n: number | null): string {
@@ -152,6 +153,8 @@ function BackupSection() {
     pending.value = null;
     message.value = 'Reading the file…';
     try {
+      // Refuse a huge file before reading it: reading alone could take a phone's memory.
+      if (file.size > MAX_IMPORT_BYTES) throw new ImportError(TOO_LARGE);
       const text = await file.text();
       if (token !== reading.current) return;
       const parsed = parseImport(text);
@@ -299,14 +302,7 @@ export function SettingsScreen() {
         <h1 class="topbar__title">Settings</h1>
         <span />
       </header>
-      {!settingsSaved.value && (
-        <div class="banner banner--warn" role="alert">
-          <span>
-            Changes can't be saved on this device right now (storage is full or blocked, as in
-            private browsing). They'll be lost when the app closes.
-          </span>
-        </div>
-      )}
+      <StorageWarning />
       <main class="settings">
         <section class="panel" aria-labelledby="audio-title">
           <h2 id="audio-title" class="panel__title">

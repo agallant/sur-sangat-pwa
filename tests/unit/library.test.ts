@@ -185,6 +185,29 @@ describe('backup files', () => {
     expect(rejected.map((r) => r.what)).toEqual(['Theka "My Keherwa"', 'Preset "With mine"']);
   });
 
+  it('drops a preset whose theka a loaded file had to drop, rather than moving it to Teen 1', () => {
+    const usesTheka = (id: string, presetId: string) => ({
+      ...lib.presets[0]!,
+      id: presetId,
+      session: { ...lib.presets[0]!.session, tabla: { ...lib.presets[0]!.session.tabla, thekaId: id } },
+    });
+    const { library, rejected } = sanitizeLibrary({
+      version: 1,
+      thekas: [
+        ...Array.from({ length: MAX_USER_THEKAS + 1 }, (_, i) => ({ ...myTheka, id: `u-${i}` })),
+        { ...myTheka, id: 'u-bad', notation: 'Xyz' },
+      ],
+      presets: [usesTheka(`u-${MAX_USER_THEKAS}`, 'p-over'), usesTheka('u-bad', 'p-bad'), usesTheka('u-0', 'p-ok'), usesTheka('u-gone', 'p-gone')],
+    });
+    expect(library.thekas).toHaveLength(MAX_USER_THEKAS);
+    expect(library.presets.map((p) => [p.id, p.session.tabla.thekaId])).toEqual([
+      ['p-ok', 'u-0'],
+      // A theka the file never had falls back to the default, as for saved settings.
+      ['p-gone', DEFAULT_SETTINGS.tabla.thekaId],
+    ]);
+    expect(rejected.filter((r) => r.what.startsWith('Preset')).map((r) => r.reason)).toEqual(['its theka was skipped', 'its theka was skipped']);
+  });
+
   it('lists a bounded number of skipped entries and counts the rest', () => {
     const many = Array.from({ length: 1000 }, (_, i) => ({ what: `Theka ${i}`, reason: 'bad' }));
     const lines = describeRejected(many);

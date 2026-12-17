@@ -1,4 +1,5 @@
 import { useSignal } from '@preact/signals';
+import { StorageWarning } from '../components/StorageWarning';
 import { THEKAS } from '../music/tabla/catalog';
 import { KNOWN_BOLS } from '../music/tabla/bols';
 import { NotationError, parseTheka, type ParsedTheka } from '../music/tabla/notation';
@@ -166,6 +167,7 @@ export function ThekasScreen() {
         <h1 class="topbar__title">My thekas</h1>
         <span />
       </header>
+      <StorageWarning />
       <main class="settings">
         {editing.value ? (
           <Editor
@@ -192,7 +194,7 @@ export function ThekasScreen() {
               {current && (
                 <button
                   type="button"
-                  class="btn"
+                  class="btn btn--wrap"
                   disabled={full}
                   onClick={() =>
                     (editing.value = {
@@ -204,7 +206,7 @@ export function ThekasScreen() {
                     })
                   }
                 >
-                  Start from {current.name}
+                  <span class="btn__label">Start from {current.name}</span>
                 </button>
               )}
             </div>

@@ -169,6 +169,12 @@ export function sanitizePreset(v: unknown, knownTheka: (id: string) => boolean):
   };
 }
 
+/** The theka id a raw preset asks for, if it names one. */
+function presetThekaId(v: unknown): string | undefined {
+  const tabla = isObject(v) && isObject(v.session) ? v.session.tabla : undefined;
+  return isObject(tabla) && typeof tabla.thekaId === 'string' ? tabla.thekaId : undefined;
+}
+
 const BUILT_IN_IDS = new Set(THEKAS.map((t) => t.id));
 
 /** A theka-id checker over the built-in catalog and the given user thekas. */
@@ -185,17 +191,26 @@ export function sanitizeLibrary(input: unknown): { library: Library; rejected: R
   const o = isObject(input) ? input : {};
   const rejected: Rejected[] = [];
   const thekas: UserTheka[] = [];
+  // Ids of thekas that were dropped: a preset that uses one is dropped too, not quietly moved to
+  // the default theka.
+  const dropped = new Set<string>();
   for (const raw of Array.isArray(o.thekas) ? o.thekas : []) {
     const t = sanitizeUserTheka(raw);
-    if (isRejected(t)) rejected.push(t);
-    else if (thekas.length >= MAX_USER_THEKAS) rejected.push({ what: `Theka "${t.name}"`, reason: `only ${MAX_USER_THEKAS} thekas fit` });
-    else if (!thekas.some((x) => x.id === t.id)) thekas.push(t);
+    if (isRejected(t)) {
+      rejected.push(t);
+      if (isObject(raw) && typeof raw.id === 'string') dropped.add(raw.id);
+    } else if (thekas.length >= MAX_USER_THEKAS) {
+      rejected.push({ what: `Theka "${t.name}"`, reason: `only ${MAX_USER_THEKAS} thekas fit` });
+      dropped.add(t.id);
+    } else if (!thekas.some((x) => x.id === t.id)) thekas.push(t);
   }
   const known = thekaChecker(thekas);
   const presets: Preset[] = [];
   for (const raw of Array.isArray(o.presets) ? o.presets : []) {
+    const thekaId = presetThekaId(raw);
     const p = sanitizePreset(raw, known);
     if (isRejected(p)) rejected.push(p);
+    else if (thekaId !== undefined && dropped.has(thekaId) && !known(thekaId)) rejected.push({ what: `Preset "${p.name}"`, reason: "its theka was skipped" });
     else if (presets.length >= MAX_PRESETS) rejected.push({ what: `Preset "${p.name}"`, reason: `only ${MAX_PRESETS} presets fit` });
     else if (!presets.some((x) => x.id === p.id)) presets.push(p);
   }

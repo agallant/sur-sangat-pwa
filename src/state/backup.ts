@@ -21,6 +21,7 @@ export const BACKUP_APP = 'sursangat';
 export const BACKUP_VERSION = 1;
 /** Files larger than this are refused before parsing (a full backup is a few hundred KB at most). */
 export const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
+export const TOO_LARGE = 'The file is too large to be a SurSangat backup.';
 
 export type BackupKind = 'backup' | 'thekas';
 
@@ -67,7 +68,7 @@ export class ImportError extends Error {
 
 /** Reads a backup or theka file. Throws ImportError if it isn't one at all. */
 export function parseImport(text: string): ParsedImport {
-  if (text.length > MAX_IMPORT_BYTES) throw new ImportError('The file is too large to be a SurSangat backup.');
+  if (text.length > MAX_IMPORT_BYTES) throw new ImportError(TOO_LARGE);
   let data: unknown;
   try {
     data = JSON.parse(text);

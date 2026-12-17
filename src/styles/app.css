@@ -198,6 +198,8 @@ h3 {
   margin: 0;
   color: var(--muted);
   font-size: 0.92rem;
+  /* Notes quote names, which can be one long word. */
+  overflow-wrap: anywhere;
 }
 
 .note--error {
@@ -252,6 +254,18 @@ h3 {
   user-select: none;
   -webkit-tap-highlight-color: transparent;
   transition: background-color 0.15s, border-color 0.15s, transform 0.08s;
+}
+
+/* A label that can be long (it holds a name): wraps inside the button rather than spilling out. */
+.btn__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.btn--wrap {
+  max-width: 100%;
+  padding-block: 8px;
 }
 
 .btn:hover {
@@ -802,6 +816,7 @@ code {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--text);
   font-size: 0.92rem;
