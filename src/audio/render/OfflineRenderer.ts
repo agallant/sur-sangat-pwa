@@ -48,12 +48,8 @@ export class InlineRenderer<P> implements OfflineRenderer<P> {
   async render(params: P[]): Promise<Float32Array[]> {
     const out: Float32Array[] = [];
     for (const p of params) {
-      if (this.steps) {
-        out.push(await runSliced(this.steps(p)));
-      } else {
-        await yieldToMain();
-        out.push(this.fn(p));
-      }
+      await yieldToMain();
+      out.push(this.steps ? await runSliced(this.steps(p)) : this.fn(p));
     }
     return out;
   }

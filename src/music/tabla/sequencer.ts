@@ -33,8 +33,13 @@ export interface BeatEvent {
   cycle: number;
   /** The marker if this matra starts a vibhag (X, 0, tali number), else null. */
   marker: VibhagMarker | null;
-  /** Seconds this matra lasts at the tempo it was scheduled with. */
+  /**
+   * Seconds from this matra's start to the next. A tempo change during the matra updates it, so
+   * a display that divides by it stays in step with the strokes.
+   */
   duration: number;
+  /** The theka this matra belongs to, so a display can follow a switch when it becomes audible. */
+  theka: ParsedTheka;
   /** Bols of the matra, for display (rests as "S"). */
   bols: string[];
 }
@@ -69,6 +74,9 @@ export class TaalSequencer {
   private sub = 0;
   private cycle = 0;
   private lastTime: number;
+  /** The most recent matra start handed out, and its global beat index. */
+  private lastBeat: BeatEvent | null = null;
+  private lastBeatIndex = 0;
 
   constructor(theka: ParsedTheka, tempo: number, startTime: number) {
     this.theka = theka;
@@ -104,12 +112,17 @@ export class TaalSequencer {
     this.anchorTime = t;
     this.anchorBeat = position;
     this.tempo = next;
+    // The matra in progress now ends at a different time: keep its duration true to that.
+    const last = this.lastBeat;
+    if (last && last.time + last.duration > t) {
+      last.duration = Math.max(1e-6, this.timeOf(this.lastBeatIndex + 1) - last.time);
+    }
   }
 
   /** Switches theka at the next matra that hasn't been scheduled, starting from its sam. */
   setTheka(theka: ParsedTheka): void {
-    if (theka === this.theka) return;
-    this.pending = theka;
+    // Back to the theka that is playing: forget any switch still waiting for its matra.
+    this.pending = theka === this.theka ? null : theka;
   }
 
   /** Starts again from sam at `time`. */
@@ -125,6 +138,7 @@ export class TaalSequencer {
     this.sub = 0;
     this.cycle = 0;
     this.lastTime = time;
+    this.lastBeat = null;
   }
 
   /** Everything due before `until`, in order. */
@@ -135,8 +149,9 @@ export class TaalSequencer {
       if (this.sub === 0 && this.pending) {
         this.theka = this.pending;
         this.pending = null;
+        // Matra 0 here means the cycle just wrapped, which already counted this new cycle.
+        if (this.matra !== 0) this.cycle += 1;
         this.matra = 0;
-        this.cycle += 1;
       }
       const m = this.theka.matras[this.matra]!;
       const n = m.bols.length;
@@ -146,14 +161,18 @@ export class TaalSequencer {
 
       if (this.sub === 0) {
         const vibhag = this.theka.vibhagStarts.indexOf(this.matra);
-        beats.push({
+        const beat: BeatEvent = {
           time,
           matra: this.matra,
           cycle: this.cycle,
           marker: vibhag >= 0 ? this.theka.vibhags[vibhag]!.marker : null,
           duration: 60 / this.tempo,
           bols: m.bols.map((b) => b.bol ?? 'S'),
-        });
+          theka: this.theka,
+        };
+        beats.push(beat);
+        this.lastBeat = beat;
+        this.lastBeatIndex = this.beat;
       }
 
       const notated = m.bols[this.sub]!;

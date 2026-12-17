@@ -1,12 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AudioContextManager } from '../../src/audio/AudioContextManager';
 import { AudioEngine } from '../../src/audio/AudioEngine';
 import { LookaheadClock } from '../../src/audio/scheduling/LookaheadClock';
-import { TablaInstrument, type StrokeRenderer } from '../../src/instruments/tabla/TablaInstrument';
+import { STROKE_VARIANTS, TablaInstrument, type StrokeRenderer } from '../../src/instruments/tabla/TablaInstrument';
 import { inlineStrokeRenderer } from '../../src/instruments/tabla/renderer';
+import { InlineRenderer } from '../../src/audio/render/OfflineRenderer';
 import { renderStroke, strokeDuration, strokeSteps, type StrokeKind } from '../../src/instruments/tabla/strokes';
 import { TanpuraInstrument } from '../../src/instruments/tanpura/TanpuraInstrument';
 import { inlineStringRenderer } from '../../src/instruments/tanpura/renderer';
+import { BAYAN_STROKES, DAYAN_STROKES } from '../../src/music/tabla/bols';
 import { thekaById } from '../../src/music/tabla/catalog';
 import { DEFAULT_TABLA, type TablaConfig } from '../../src/music/tabla/config';
 import { parseTheka } from '../../src/music/tabla/notation';
@@ -252,6 +254,39 @@ describe('TablaInstrument', () => {
     });
   });
 
+  it('keeps every stroke playable after many bayan tunings (the cache never drops a needed one)', async () => {
+    const { inst } = await setup();
+    const internals = inst as unknown as { renderBank(): Promise<void>; bank: Map<StrokeKind, unknown[]> };
+    for (const semitones of [1, 2, 3, 4, 5, 6, 7, -1]) {
+      inst.setPitch(277, 104 * 2 ** (semitones / 12));
+      await internals.renderBank();
+    }
+    for (const stroke of [...DAYAN_STROKES, ...BAYAN_STROKES]) {
+      expect(internals.bank.get(stroke), stroke).toHaveLength(STROKE_VARIANTS);
+    }
+    inst.dispose();
+  });
+
+  it('still stops a stroke whose retuning made it ring longer, and keeps retuning it', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 10, variation: 0 }, parseTheka('Ge', ['X']));
+    inst.start(0);
+    run(0.1);
+    const ge = ctx.sources[0]!;
+    const length = ge.buffer!.duration / ge.playbackRate.value;
+    // Seven semitones down plays the buffer about 1.5 times as long.
+    inst.setPitch(277, 104 * 2 ** (-7 / 12));
+    run(length * 1.15 - 0.1);
+    expect(ge.stoppedAt).toBeNull();
+    inst.setPitch(277, 104 * 2 ** (-6 / 12));
+    expect(ge.playbackRate.value).toBeCloseTo(2 ** (-6 / 12), 6);
+    const stopAt = ctx.currentTime;
+    inst.stop(stopAt);
+    const fade = (ge.connections[0] as FakeGain).gain.events.filter((e) => e.type === 'target').at(-1);
+    // The stop fades it (it would have been skipped as already over), within its new length.
+    expect(fade?.time).toBeCloseTo(stopAt, 9);
+    expect(fade!.extra!).toBeGreaterThan(0);
+  });
+
   it('can play after attach even if the pitch changed during the first render', async () => {
     let calls = 0;
     const inline = inlineStrokeRenderer();
@@ -319,5 +354,25 @@ describe('tabla and tanpura together', () => {
     // Only the tanpura keeps adding sounds.
     expect(ctx!.sources.length).toBeGreaterThan(before);
     expect(engine.snapshot().playing).toEqual(new Set(['tanpura']));
+  });
+});
+
+describe('InlineRenderer', () => {
+  it('lets the page run between items, even when each item is quick', async () => {
+    const spy = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const renderer = new InlineRenderer<number>(
+        (n) => new Float32Array(n),
+        // eslint-disable-next-line require-yield
+        function* (n) {
+          return new Float32Array(n);
+        },
+      );
+      const out = await renderer.render([1, 2, 3]);
+      expect(out.map((x) => x.length)).toEqual([1, 2, 3]);
+      expect(spy.mock.calls.length).toBeGreaterThanOrEqual(3);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

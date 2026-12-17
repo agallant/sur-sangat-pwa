@@ -1,9 +1,13 @@
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Theka } from '../../music/tabla/catalog';
 import type { BeatEvent } from '../../music/tabla/sequencer';
 import { LAYA_PULSES, type Laya } from '../../music/tabla/tempo';
 
+/** Selected thekas remembered, so a beat from one chosen a moment ago can still be shown. */
+const RECENT_THEKAS = 4;
+
 export interface BeatDisplayProps {
+  /** The selected theka. While playing, the display switches to it when its first beat sounds. */
   theka: Theka;
   laya: Laya;
   showBols: boolean;
@@ -31,12 +35,26 @@ function markerLabel(marker: string, first: boolean): string {
  * While playing, the current matra lights up and the beat light pulses (8, 4, 2 or 1 times per
  * matra, by laya), driven from the audio clock in an animation frame loop so what you see matches
  * what you hear. Updates the DOM directly: this runs every frame.
+ *
+ * A theka chosen while playing starts at the next matra, so until then the cycle shown stays the
+ * one you hear, and the display changes over with the new theka's first beat.
  */
-export function BeatDisplay({ theka, laya, showBols, playing, now, beats, reduceMotion = false }: BeatDisplayProps) {
+export function BeatDisplay({ theka: selected, laya, showBols, playing, now, beats, reduceMotion = false }: BeatDisplayProps) {
   const cells = useRef<(HTMLLIElement | null)[]>([]);
   const light = useRef<HTMLSpanElement | null>(null);
   const counter = useRef<HTMLSpanElement | null>(null);
+  const recent = useRef<Theka[]>([]);
+  const [audible, setAudible] = useState<Theka>(selected);
   const pulses = LAYA_PULSES[laya];
+
+  if (recent.current[recent.current.length - 1] !== selected) {
+    recent.current = [...recent.current.filter((t) => t !== selected), selected].slice(-RECENT_THEKAS);
+  }
+  // Stopped, nothing is audible: show the selection straight away.
+  const theka = playing ? audible : selected;
+  useEffect(() => {
+    if (!playing) setAudible(selected);
+  }, [playing, selected]);
   const { parsed } = theka;
 
   useEffect(() => {
@@ -63,6 +81,13 @@ export function BeatDisplay({ theka, laya, showBols, playing, now, beats, reduce
         for (const b of beats()) {
           if (b.time <= t) beat = b;
           else break;
+        }
+        if (beat && beat.theka !== parsed) {
+          // The beat sounding now is from another theka (a switch just became audible).
+          const sounding = beat.theka;
+          const match = recent.current.find((x) => x.parsed === sounding);
+          setAudible(match ?? recent.current[recent.current.length - 1]!);
+          beat = null;
         }
         if (beat) {
           const phase = Math.min(0.999, (t - beat.time) / beat.duration);

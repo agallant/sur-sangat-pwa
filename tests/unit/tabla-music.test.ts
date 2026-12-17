@@ -260,6 +260,45 @@ describe('TaalSequencer', () => {
       [3, 1, 'Dhi'],
       [4, 2, 'Na'],
     ]);
+    // A switch mid-cycle starts a new cycle, and the beats say which theka they belong to.
+    expect(beats[0]!.cycle).toBe(1);
+    expect(beats.every((b) => b.theka === dadra)).toBe(true);
+  });
+
+  it('counts a switch at the end of a cycle as one new cycle, not two', () => {
+    const seq = new TaalSequencer(TEEN, 60, 0);
+    seq.advance(15.5); // matra 16 (at 15 s) is scheduled; the cycle has wrapped
+    const dadra = parseTheka('Dha Dhi Na | Dha Ti Na', ['X', '0']);
+    seq.setTheka(dadra);
+    const { beats } = seq.advance(16.5);
+    expect(beats).toHaveLength(1);
+    expect(beats[0]).toMatchObject({ time: 16, matra: 0, cycle: 1 });
+    expect(beats[0]!.theka).toBe(dadra);
+  });
+
+  it('stays on the current theka when another is chosen and then the current one again', () => {
+    const a = parseTheka('TiRaKiTa Dha | Na Na', ['X', '0']);
+    const b = parseTheka('Dha Dhi Na', ['X']);
+    const seq = new TaalSequencer(a, 60, 0);
+    seq.advance(0.3); // inside the compound first matra, so a switch has to wait
+    seq.setTheka(b);
+    seq.setTheka(a);
+    const { beats } = seq.advance(6);
+    expect(beats.length).toBeGreaterThan(4);
+    expect(beats.every((x) => x.theka === a)).toBe(true);
+  });
+
+  it('keeps the current matra length true after a tempo change, for the beat display', () => {
+    const seq = new TaalSequencer(TEEN, 60, 0);
+    const { beats } = collect(seq, 2.2);
+    const current = beats.at(-1)!;
+    expect(current).toMatchObject({ time: 2, duration: 1 });
+    seq.setTempo(120, 2.5);
+    // Half the matra was left at 2.5 s; at double speed it ends at 2.75 s.
+    expect(current.duration).toBeCloseTo(0.75, 9);
+    const next = seq.advance(3).beats[0]!;
+    expect(next.time).toBeCloseTo(current.time + current.duration, 9);
+    expect(next.duration).toBeCloseTo(0.5, 9);
   });
 
   it('plays sam strongest and fillers softer', () => {
