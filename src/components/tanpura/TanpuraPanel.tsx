@@ -14,6 +14,7 @@ import {
   type PluckStep,
   type PluckStyle,
 } from '../../music/tanpura/pattern';
+import { swaraLabel } from '../../music/script';
 import { FIRST_STRING_LABEL, FIRST_STRING_OPTIONS, STRING_COUNT, tuneStrings, type FirstString } from '../../music/tanpura/strings';
 import { saHz } from '../../music/tuning/pitch';
 import { reducedMotion } from '../../services/motion';
@@ -136,7 +137,8 @@ export function TanpuraPanel() {
   const isPlaying = playing.has('tanpura');
   const isStarting = starting.has('tanpura');
   const { pitch } = settings.value;
-  const tunings = tuneStrings(saHz(pitch), t.firstString, pitch.temperament);
+  const script = settings.value.display.script;
+  const tunings = tuneStrings(saHz(pitch), t.firstString, pitch.temperament).map((s) => ({ ...s, label: swaraLabel(s.label, script) }));
   const pattern = patternFor(t.style, t.customPattern);
   const cycle = cycleCounts(pattern) * countSeconds(t.speed);
 
@@ -191,7 +193,7 @@ export function TanpuraPanel() {
       <Segmented<FirstString>
         label="First string"
         value={t.firstString}
-        options={FIRST_STRING_OPTIONS.map((v) => ({ value: v, label: FIRST_STRING_LABEL[v] }))}
+        options={FIRST_STRING_OPTIONS.map((v) => ({ value: v, label: swaraLabel(FIRST_STRING_LABEL[v], script) }))}
         onChange={(firstString) => update(() => ({ firstString }))}
       />
 

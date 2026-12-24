@@ -1,4 +1,5 @@
 import { thekaById } from '../music/tabla/catalog';
+import { SCRIPTS, type Script } from '../music/script';
 import { DEFAULT_TABLA, sanitizeTabla, type TablaConfig } from '../music/tabla/config';
 import { DEFAULT_TANPURA, sanitizeTanpura, type TanpuraConfig } from '../music/tanpura/config';
 import { DEFAULT_REFERENCE_A4, FINE_TUNE_LIMIT_CENTS, TEMPERAMENTS, clampReferenceA4, clampTonic, type Tuning } from '../music/tuning/pitch';
@@ -36,6 +37,8 @@ export interface AppSettings {
     motion: MotionPreference;
     /** Keep the screen on while anything is playing (where the browser allows it). */
     keepAwake: boolean;
+    /** Script for bols, swaras and taal names. */
+    script: Script;
   };
   audio: {
     /** Trades latency for robustness; "playback" survives busy phones best. */
@@ -52,7 +55,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   pitch: { tonic: 49, cents: 0, referenceA4: DEFAULT_REFERENCE_A4, temperament: 'just' },
   tanpura: { ...DEFAULT_TANPURA, mix: { volume: 75, muted: false } },
   tabla: { ...DEFAULT_TABLA, mix: { volume: 85, muted: false } },
-  display: { layout: 'auto', motion: 'system', keepAwake: true },
+  display: { layout: 'auto', motion: 'system', keepAwake: true, script: 'latin' },
   audio: { latency: 'playback', pauseWhenHidden: false },
 };
 
@@ -114,6 +117,7 @@ export function sanitizeSettings(input: unknown, knownTheka: (id: string) => boo
       layout: readEnum(display.layout, ['auto', 'compact', 'studio'] as const, d.display.layout),
       motion: readEnum(display.motion, ['system', 'reduce', 'full'] as const, d.display.motion),
       keepAwake: readBool(display.keepAwake, d.display.keepAwake),
+      script: readEnum(display.script, SCRIPTS, d.display.script),
     },
     audio: {
       latency: readEnum(audio.latency, ['interactive', 'balanced', 'playback'] as const, d.audio.latency),

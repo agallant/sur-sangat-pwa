@@ -9,6 +9,7 @@ import { Slider } from '../Slider';
 import { Switch } from '../Switch';
 import { BeatDisplay } from './BeatDisplay';
 import { TempoControl } from './TempoControl';
+import { scriptLang, taalText } from '../../music/script';
 
 type TablaSettings = TablaConfig & { mix: { volume: number; muted: boolean } };
 
@@ -19,6 +20,7 @@ function update(change: (t: TablaSettings) => Partial<TablaSettings>) {
 export function TablaPanel() {
   const t = settings.value.tabla;
   const { pitch } = settings.value;
+  const script = settings.value.display.script;
   const { tonic } = pitch;
   const { playing, starting } = engineState.value;
   const isPlaying = playing.has('tabla');
@@ -97,7 +99,7 @@ export function TablaPanel() {
         </select>
         <p class="theka-info">
           <span>
-            {theka.taal} · {theka.parsed.matras.length} matras ({theka.parsed.vibhags.map((v) => v.matras.length).join('+')})
+            <span lang={scriptLang(script)}>{taalText(theka.taal, script)}</span> · {theka.parsed.matras.length} matras ({theka.parsed.vibhags.map((v) => v.matras.length).join('+')})
           </span>
           {theka.number === '' ? (
             <span class="tag tag--own">My theka</span>
@@ -127,6 +129,7 @@ export function TablaPanel() {
         playing={isPlaying}
         now={() => engine.context?.currentTime ?? null}
         beats={() => tabla.recentBeats()}
+        script={script}
       />
 
       <TempoControl

@@ -3,6 +3,7 @@ import { Fragment } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { engine, engineState } from '../app/engine';
 import { SHORTCUTS } from '../app/shortcuts';
+import type { Script } from '../music/script';
 import { screenWake, wakeStatus } from '../app/wake';
 import { BUILD } from '../build-info';
 import { engineStatusText } from '../components/EngineStatus';
@@ -402,6 +403,20 @@ export function SettingsScreen() {
             disabled={!screenWake.supported}
             onChange={(keepAwake) => updateSettings((c) => ({ ...c, display: { ...c.display, keepAwake } }))}
           />
+          <Segmented<Script>
+            label="Bols, swaras and taal names"
+            value={s.display.script}
+            options={[
+              { value: 'latin', label: 'Dha Dhin · Sa Pa' },
+              { value: 'devanagari', label: 'धा धिं · सा प' },
+            ]}
+            onChange={(script) => updateSettings((c) => ({ ...c, display: { ...c.display, script } }))}
+          />
+          <p class="note">
+            Devanagari shows the bols in the beat display, the tanpura’s swaras and taal names as
+            they are written in Hindi notation, with ऽ for a rest. Bols are still typed in Latin
+            letters, and the rest of the app is in English for now.
+          </p>
         </section>
 
         <StorageSection />

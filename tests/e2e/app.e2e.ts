@@ -1,6 +1,6 @@
 import type { Browser, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { appUrl, launch, openApp } from './browser';
+import { appUrl, horizontalOverflow, launch, openApp } from './browser';
 
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
@@ -188,6 +188,30 @@ describe('tuning and screen', () => {
     await page.waitForTimeout(300);
     expect(await locks()).toBe(0);
     await page.getByRole('button', { name: 'Stop tanpura' }).click();
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+});
+
+describe('Devanagari', () => {
+  it('shows bols, swaras and the taal name in Devanagari when chosen', async () => {
+    const { page, errors } = await openApp(browser, PHONE, '#settings');
+    await page.getByRole('radio', { name: 'धा धिं · सा प' }).click();
+    await page.evaluate(() => (location.hash = ''));
+    await page.locator('.matra__bols').first().waitFor();
+    expect(await page.locator('.matra__bols').first().textContent()).toBe('धा');
+    expect(await page.locator('.theka-info [lang="hi"]').first().textContent()).toBe('तीनताल');
+    await page.getByRole('radio', { name: 'प', exact: true }).waitFor();
+    // The densest theka still fits a small phone in Devanagari.
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.locator('#theka-select').selectOption('t05');
+    await expect.poll(() => page.locator('.matra__bols').nth(2).textContent()).toBe('तिरकिट');
+    expect(await horizontalOverflow(page)).toBe(0);
+    // Back to Latin letters.
+    await page.evaluate(() => (location.hash = '#settings'));
+    await page.getByRole('radio', { name: 'Dha Dhin · Sa Pa' }).click();
+    await page.evaluate(() => (location.hash = ''));
+    await expect.poll(() => page.locator('.matra__bols').first().textContent()).toBe('DhaGe');
     expect(errors).toEqual([]);
     await page.context().close();
   });

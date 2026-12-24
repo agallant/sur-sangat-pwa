@@ -106,7 +106,7 @@ describe('library sanitizing', () => {
 
 describe('sessions', () => {
   it('recall everything musical but keep display and audio preferences', () => {
-    const current = { ...DEFAULT_SETTINGS, display: { layout: 'studio' as const, motion: 'reduce' as const, keepAwake: false } };
+    const current = { ...DEFAULT_SETTINGS, display: { layout: 'studio' as const, motion: 'reduce' as const, keepAwake: false, script: 'devanagari' as const } };
     const preset = starterPresets()[3]!; // Jhaptaal · D
     const next = applySession(current, preset.session, builtIn);
     expect(next.tabla.thekaId).toBe('t40');
