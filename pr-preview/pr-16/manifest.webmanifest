@@ -1,0 +1,36 @@
+{
+  "id": "/sur-sangat-pwa/pr-preview/pr-16/",
+  "name": "SurSangat — Indian Classical Music Studio",
+  "short_name": "SurSangat",
+  "description": "Digital tabla and tanpura for Indian classical music practice. Works offline.",
+  "start_url": "/sur-sangat-pwa/pr-preview/pr-16/",
+  "scope": "/sur-sangat-pwa/pr-preview/pr-16/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#1a1815",
+  "theme_color": "#1a1815",
+  "categories": [
+    "music",
+    "education"
+  ],
+  "icons": [
+    {
+      "src": "/sur-sangat-pwa/pr-preview/pr-16/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/sur-sangat-pwa/pr-preview/pr-16/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/sur-sangat-pwa/pr-preview/pr-16/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
