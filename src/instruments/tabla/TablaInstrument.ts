@@ -11,6 +11,11 @@ import { isRinging, type StrokeKind, type StrokeRenderParams } from './strokes';
 
 /** Variants rendered per stroke; the player picks among them so repeats differ. */
 export const STROKE_VARIANTS = 3;
+/**
+ * How far each variant's Ge glide is from the setting. Variant 0 is exact: it is the only one
+ * played when natural variation is off.
+ */
+export const GE_BEND_SPREAD: readonly number[] = [1, 0.8, 1.2];
 const RERENDER_DELAY_MS = 250;
 const MAX_CACHED_BUFFERS = 64;
 const BEAT_LOG = 64;
@@ -226,7 +231,9 @@ export class TablaInstrument implements Instrument {
     const samples = this.bank.get(stroke);
     const out = drum === 'dayan' ? this.dayanGain : this.bayanGain;
     if (!samples || samples.length === 0 || !out) return;
-    const sample = samples[Math.floor(this.random() * samples.length)]!;
+    // With natural variation off every stroke is the same exact sample; on, one of the variants.
+    const pick = Math.floor(this.random() * samples.length);
+    const sample = samples[variation > 0 ? pick : 0]!;
     const targetHz = drum === 'dayan' ? this.dayanHz : this.bayanHz;
     const detune = 2 ** (((this.random() * 2 - 1) * 4 * variation) / 1200);
 
@@ -340,8 +347,10 @@ export class TablaInstrument implements Instrument {
         for (let v = 0; v < STROKE_VARIANTS; v++) wanted.push({ stroke, hz: this.dayanHz, variant: v, bend: 0, key: `${stroke}:${this.dayanHz.toFixed(2)}:${v}` });
       }
       for (const stroke of bayan) {
-        const b = stroke === 'ge' ? bend : 0;
-        for (let v = 0; v < STROKE_VARIANTS; v++) wanted.push({ stroke, hz: this.bayanHz, variant: v, bend: b, key: `${stroke}:${this.bayanHz.toFixed(2)}:${b.toFixed(0)}:${v}` });
+        for (let v = 0; v < STROKE_VARIANTS; v++) {
+          const b = stroke === 'ge' ? bend * GE_BEND_SPREAD[v]! : 0;
+          wanted.push({ stroke, hz: this.bayanHz, variant: v, bend: b, key: `${stroke}:${this.bayanHz.toFixed(2)}:${b.toFixed(1)}:${v}` });
+        }
       }
     }
     // Hold on to every buffer this bank needs before rendering: inserting new ones can evict

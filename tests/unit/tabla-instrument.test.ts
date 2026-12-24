@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AudioContextManager } from '../../src/audio/AudioContextManager';
 import { AudioEngine } from '../../src/audio/AudioEngine';
 import { LookaheadClock } from '../../src/audio/scheduling/LookaheadClock';
-import { STROKE_VARIANTS, TablaInstrument, toneCutoffHz, type StrokeRenderer } from '../../src/instruments/tabla/TablaInstrument';
+import { GE_BEND_SPREAD, STROKE_VARIANTS, TablaInstrument, toneCutoffHz, type StrokeRenderer } from '../../src/instruments/tabla/TablaInstrument';
 import { inlineStrokeRenderer } from '../../src/instruments/tabla/renderer';
 import { InlineRenderer } from '../../src/audio/render/OfflineRenderer';
 import { bendShape, contactSpectrum, renderStroke, strokeDuration, strokeSteps, type StrokeKind, type StrokeRenderParams } from '../../src/instruments/tabla/strokes';
@@ -161,6 +161,31 @@ describe('stroke detail', () => {
     expect(toneCutoffHz(0.5)).toBeLessThan(toneCutoffHz(0.8));
     expect(toneCutoffHz(0.2)).toBeGreaterThan(1800);
   });
+
+  it('plays each stroke through a low-pass set by its level', async () => {
+    // Teentaal at 120 with no variation: sam is accented, the khali's Ta is not.
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 });
+    inst.start(0);
+    run(4.6);
+    const levels = new Set<number>();
+    for (const src of ctx.sources) {
+      const tone = src.connections[0] as FakeBiquad;
+      const level = voiceGain(src).gain.events[0]!.value;
+      levels.add(Number(level.toFixed(3)));
+      expect(tone.type).toBe('lowpass');
+      expect(tone.frequency.value).toBeCloseTo(Math.min(toneCutoffHz(level), ctx.sampleRate * 0.45), 6);
+    }
+    expect(levels.size).toBeGreaterThan(1); // more than one level was checked
+  });
+
+  it('plays the same exact sample every time when natural variation is off', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 240, variation: 0, bayanGlide: 60 }, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(4);
+    const ge = ctx.sources.filter((s) => busOf(s) === busOf(ctx.sources[1]!) && s.buffer!.duration > 1);
+    expect(ge.length).toBeGreaterThan(2);
+    expect(new Set(ge.map((s) => s.buffer)).size).toBe(1);
+  });
 });
 
 async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')!.parsed, renderer: StrokeRenderer = inlineStrokeRenderer()) {
@@ -294,8 +319,9 @@ describe('TablaInstrument', () => {
       inst.setConfig({ ...DEFAULT_TABLA, bayanGlide: 50 });
       await vi.advanceTimersByTimeAsync(400);
       expect(asked.map((j) => j.stroke)).toEqual(Array(STROKE_VARIANTS).fill('ge'));
-      expect(asked.every((j) => j.bend === bayanBendCents(50))).toBe(true);
-      expect(bayanBendCents(50)).toBe(100);
+      // Variant 0 glides exactly as set; the others spread around it.
+      expect(asked.map((j) => j.bend)).toEqual(GE_BEND_SPREAD.map((k) => bayanBendCents(50) * k));
+      expect(asked[0]!.bend).toBe(100);
     } finally {
       vi.useRealTimers();
     }
