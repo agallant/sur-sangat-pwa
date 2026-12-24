@@ -1,4 +1,4 @@
-import { useId } from 'preact/hooks';
+import { useId, useRef, useState } from 'preact/hooks';
 import {
   LAYA_LABELS,
   TEMPO_COARSE_STEP,
@@ -6,9 +6,11 @@ import {
   TEMPO_MAX,
   TEMPO_MIN,
   TEMPO_PRESETS,
+  TAP_RESET_S,
   clampTempo,
   layaFor,
   layaRange,
+  tapTempo,
   type LayaThresholds,
 } from '../../music/tabla/tempo';
 import { RepeatButton } from '../RepeatButton';
@@ -37,6 +39,21 @@ export function TempoControl({ tempo, thresholds, matras, onChange }: TempoContr
   const range = layaRange(laya, thresholds);
   const set = (v: number) => onChange(clampTempo(v));
   const cycle = (matras * 60) / tempo;
+  const taps = useRef<number[]>([]);
+  const [tapHint, setTapHint] = useState('');
+  const tap = (e: Event) => {
+    const now = e.timeStamp / 1000;
+    const list = taps.current;
+    if (list.length > 0 && now - list[list.length - 1]! > TAP_RESET_S) list.length = 0;
+    list.push(now);
+    if (list.length > 8) list.shift();
+    const t = tapTempo(list);
+    if (t === null) setTapHint('Keep tapping on the beat');
+    else {
+      setTapHint(`Tapped ${t}`);
+      set(t);
+    }
+  };
   return (
     <div class="tempo" role="group" aria-labelledby={`${id}-label`}>
       <div class="tempo__head">
@@ -86,6 +103,14 @@ export function TempoControl({ tempo, thresholds, matras, onChange }: TempoContr
       <p class="tempo__meta">
         {(60 / tempo).toFixed(2)} s per matra · cycle {formatCycle(cycle)}
       </p>
+      <div class="tempo__tap">
+        <button type="button" class="btn tempo__tap-btn" onPointerDown={tap} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), tap(e))}>
+          Tap tempo
+        </button>
+        <span class="note" aria-live="polite">
+          {tapHint || 'Tap on the beat a few times'}
+        </span>
+      </div>
       <div class="chips" role="group" aria-label="Tempo presets">
         {TEMPO_PRESETS.map((p) => (
           <button key={p} type="button" class={`chip${p === tempo ? ' is-on' : ''}`} aria-pressed={p === tempo} onClick={() => set(p)}>

@@ -197,6 +197,84 @@ describe('TablaInstrument', () => {
     expect(dayan.length).toBeGreaterThan(1);
   });
 
+  it('counts in with light dayan strokes, then starts the theka at sam', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0, countIn: 4 }, four);
+    inst.start(1);
+    run(3.6);
+    const starts = ctx.sources.map((s) => s.startedAt!).sort((a, b) => a - b);
+    // Four count-in strokes half a second apart, then Dha (both drums) at sam, 1 + 4 × 0.5 = 3 s.
+    expect(starts.slice(0, 4)).toEqual([1, 1.5, 2, 2.5]);
+    expect(starts.filter((t) => Math.abs(t - 3) < 1e-9)).toHaveLength(2);
+    expect(inst.countInUntil).toBe(3);
+    expect(inst.recentBeats()[0]!.time).toBe(3);
+  });
+
+  it('cancels a count-in still to come when stopped', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0, countIn: 8 });
+    inst.start(0.5);
+    run(1);
+    inst.stop(ctx.currentTime);
+    const later = ctx.sources.filter((s) => s.startedAt! > ctx.currentTime);
+    expect(later.length).toBeGreaterThan(0);
+    for (const s of later) expect(s.stoppedAt).not.toBeNull();
+    expect(inst.countInUntil).toBe(0);
+  });
+
+  it('ramps the tempo at sam and tells listeners as each step is heard', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0, ramp: { on: true, step: 30, every: 1, target: 120 } }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: [number, number][] = [];
+      inst.onTempoChange((t) => heard.push([t, ctx.currentTime]));
+      inst.start(0);
+      for (let i = 0; i < 400; i++) {
+        run(0.025);
+        await vi.advanceTimersByTimeAsync(25);
+      }
+      expect(heard.map((h) => h[0])).toEqual([90, 120]);
+      // Announced when the sam sounds (cycle 1 at 4 s, cycle 2 at 4 + 8/3 s), not before.
+      expect(heard[0]![1]).toBeGreaterThanOrEqual(4 - 0.03);
+      expect(heard[0]![1]).toBeLessThan(4.1);
+      expect(inst.tempo).toBe(120);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores its own ramp step coming back through the settings, even late', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const ramp = { on: true, step: 30, every: 1, target: 150 };
+    const { inst, run } = await setup({ tempo: 60, variation: 0, ramp }, four);
+    vi.useFakeTimers();
+    try {
+      let config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ramp };
+      const after: number[] = [];
+      inst.onTempoChange((tempo) => {
+        config = { ...config, tempo };
+        inst.setConfig(config);
+        after.push(inst.tempo);
+      });
+      inst.start(0);
+      // Run the audio far ahead of the timers (a hidden page's long lookahead): the sequencer
+      // reaches 150 before the step to 90 is announced. The echo of 90 must not pull it back.
+      run(9);
+      expect(inst.tempo).toBe(150);
+      await vi.advanceTimersByTimeAsync(20_000);
+      // Each step (90, 120, 150) came back through the settings after the sequencer reached
+      // 150, and none of them pulled it back.
+      expect(after).toEqual([150, 150, 150]);
+      expect(inst.tempo).toBe(150);
+      expect(config.tempo).toBe(150);
+      // A tempo the player picks afterwards still applies.
+      inst.setConfig({ ...config, tempo: 90 });
+      expect(inst.tempo).toBe(90);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('stops scheduling on stop and lets the drums ring out briefly', async () => {
     const { ctx, inst, run, ticker } = await setup({ tempo: 120 });
     inst.start(0);

@@ -8,6 +8,7 @@ import { findTheka, settings, updateSettings, userThekas } from '../../state/sto
 import { Slider } from '../Slider';
 import { Switch } from '../Switch';
 import { BeatDisplay } from './BeatDisplay';
+import { PracticePanel } from './PracticePanel';
 import { TempoControl } from './TempoControl';
 
 type TablaSettings = TablaConfig & { mix: { volume: number; muted: boolean } };
@@ -132,6 +133,14 @@ export function TablaPanel() {
         thresholds={t.layaThresholds}
         matras={theka.parsed.matras.length}
         onChange={(tempo) => update(() => ({ tempo }))}
+      />
+
+      <PracticePanel
+        tempo={t.tempo}
+        ramp={t.ramp}
+        countIn={t.countIn}
+        onRamp={(ramp) => update(() => ({ ramp }))}
+        onCountIn={(countIn) => update(() => ({ countIn }))}
       />
 
       <Slider

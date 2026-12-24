@@ -141,3 +141,39 @@ describe('offline', () => {
     await context.close();
   });
 });
+
+describe('practice tools', () => {
+  it('sets the tempo from taps', async () => {
+    const { page, errors } = await openApp(browser, PHONE);
+    const tap = page.getByRole('button', { name: 'Tap tempo' });
+    for (let i = 0; i < 5; i++) {
+      await tap.dispatchEvent('pointerdown');
+      await page.waitForTimeout(500);
+    }
+    const tempo = Number(await page.locator('.tempo__number').first().textContent());
+    // Five taps half a second apart: 120, give or take the browser's timer jitter.
+    expect(tempo).toBeGreaterThan(108);
+    expect(tempo).toBeLessThan(132);
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
+  it('steps the tempo up at sam while the tabla plays', async () => {
+    const { page, errors } = await openApp(browser, PHONE);
+    // Dadra (6 matras) at 320: a cycle lasts about 1.1 s.
+    await page.locator('#theka-select').selectOption('t72');
+    await page.getByRole('button', { name: '320' }).click();
+    await page.locator('summary', { hasText: 'Practice' }).click();
+    await page.getByRole('switch', { name: /Gradual tempo change/ }).click();
+    await page.getByRole('slider', { name: 'Every' }).fill('1');
+    await page.getByRole('slider', { name: 'Step' }).fill('10');
+    await page.getByRole('slider', { name: 'Target tempo' }).fill('340');
+    await page.getByRole('button', { name: 'Play tabla' }).click();
+    await page.getByRole('button', { name: 'Stop tabla' }).waitFor({ timeout: 20_000 });
+    await expect.poll(() => page.locator('.tempo__number').first().textContent(), { timeout: 10_000 }).toBe('340');
+    await page.getByText('At the target, 340').waitFor();
+    await page.getByRole('button', { name: 'Stop tabla' }).click();
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+});
