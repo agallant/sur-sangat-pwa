@@ -285,7 +285,9 @@ export function* strokeSteps(p: StrokeRenderParams): Generator<void, Float32Arra
   }
   const glideCents = vary(model.glideCents, 0.3);
   const glideTau = model.glideTau;
-  const bend = p.stroke === 'ge' ? Math.max(0, p.bend ?? 0) * (0.75 + rand() * 0.5) : 0;
+  // The glide is rendered exactly as asked: the player spreads it across variants (see
+  // `GE_BEND_SPREAD`), so it stays fixed when natural variation is off.
+  const bend = p.stroke === 'ge' ? Math.max(0, p.bend ?? 0) : 0;
   const cents = (t: number) => glideCents * Math.exp(-t / glideTau) + (bend > 0 ? bend * bendShape(t) : 0);
 
   for (const m of modes) {
