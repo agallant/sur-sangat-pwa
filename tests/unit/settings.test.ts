@@ -17,7 +17,7 @@ describe('sanitizeSettings', () => {
       pitch: { tonic: 30, cents: 12.4, referenceA4: 600, temperament: 'pythagorean' },
     });
     expect(s.master).toEqual({ volume: 100, muted: true });
-    expect(s.display).toEqual({ layout: 'studio', motion: 'system', keepAwake: true });
+    expect(s.display).toEqual({ layout: 'studio', motion: 'system', keepAwake: true, script: 'latin' });
     expect(s.pitch).toEqual({ tonic: 45, cents: 12, referenceA4: 466, temperament: 'just' });
     expect(s.audio).toEqual({ latency: 'interactive', pauseWhenHidden: false });
   });

@@ -4,6 +4,7 @@ import { angaName, kriyaLabel, kriyas, parseAngas, type Anga, type Kriya } from 
 import type { ParsedTheka } from '../../music/tabla/notation';
 import type { BeatEvent } from '../../music/tabla/sequencer';
 import { LAYA_PULSES, type Laya } from '../../music/tabla/tempo';
+import { matraText, scriptLang, taalText, type Script } from '../../music/script';
 
 /** Selected thekas remembered, so a beat from one chosen a moment ago can still be shown. */
 const RECENT_THEKAS = 4;
@@ -21,12 +22,10 @@ export interface BeatDisplayProps {
   beats: () => readonly BeatEvent[];
   /** Keeps the beat light steady instead of flashing; the current matra still moves. */
   reduceMotion?: boolean;
+  /** Script for the bols and the taal name. */
+  script?: Script;
 }
 
-/** "DhaGe", or "S-Dha" when a rest shares the matra (so it doesn't read as one word). */
-function matraText(bols: string[]): string {
-  return bols.length > 1 && bols.includes('S') ? bols.join('-') : bols.join('');
-}
 
 function markerLabel(marker: string, first: boolean): string {
   if (first) return marker === '0' ? 'Sam (khali)' : 'Sam';
@@ -43,7 +42,7 @@ function markerLabel(marker: string, first: boolean): string {
  * A theka chosen while playing starts at the next matra, so until then the cycle shown stays the
  * one you hear, and the display changes over with the new theka's first beat.
  */
-export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing, now, beats, reduceMotion = false }: BeatDisplayProps) {
+export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing, now, beats, reduceMotion = false, script = 'latin' }: BeatDisplayProps) {
   const cells = useRef<(HTMLLIElement | null)[]>([]);
   const light = useRef<HTMLSpanElement | null>(null);
   const counter = useRef<HTMLSpanElement | null>(null);
@@ -90,7 +89,7 @@ export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing,
           cell.classList.add('is-varied');
           // Preact leaves this span's contents alone (it renders it empty), so it's safe to fill here.
           const alt = cell.querySelector<HTMLElement>('.matra__alt');
-          if (alt) alt.textContent = matraText(beat.bols);
+          if (alt) alt.textContent = matraText(beat.bols, script);
         }
         current = matra;
         currentCycle = cycle;
@@ -137,7 +136,7 @@ export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing,
       show(-1, 0, 0);
     };
     // showBols: the ending's bols span mounts empty when bols are turned on, so start again and fill it.
-  }, [playing, parsed, pulses, reduceMotion, showBols]);
+  }, [playing, parsed, pulses, reduceMotion, showBols, script]);
 
   cells.current.length = parsed.matras.length;
   // A Carnatic tala: its angas name the sections, and each akshara shows its hand gesture.
@@ -153,7 +152,7 @@ export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing,
           —
         </span>
       </div>
-      <ol class="beats__vibhags" aria-label={`${theka.taal}: ${parsed.matras.length} ${beatWord} in ${parsed.vibhags.map((v) => v.matras.length).join(' + ')}`}>
+      <ol class="beats__vibhags" aria-label={`${taalText(theka.taal, script)}: ${parsed.matras.length} ${beatWord} in ${parsed.vibhags.map((v) => v.matras.length).join(' + ')}`}>
         {parsed.vibhags.map((v, vi) => (
           <li key={vi} class={`vibhag vibhag--${v.marker === '0' ? 'khali' : vi === 0 ? 'sam' : 'tali'}`}>
             {angas ? (
@@ -182,8 +181,15 @@ export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing,
                         <span class="visually-hidden">{kriyaLabel(gestures[i]).spoken}</span>
                       </span>
                     )}
-                    {showBols && <span class="matra__bols">{matraText(m.bols.map((b) => b.bol ?? 'S'))}</span>}
-                    {showBols && <span class="matra__bols matra__alt" />}
+                    {showBols && (
+                      <span class="matra__bols" lang={scriptLang(script)}>
+                        {matraText(
+                          m.bols.map((b) => b.bol),
+                          script,
+                        )}
+                      </span>
+                    )}
+                    {showBols && <span class="matra__bols matra__alt" lang={scriptLang(script)} />}
                   </li>
                 );
               })}

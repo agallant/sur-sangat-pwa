@@ -19,6 +19,7 @@ what's next is tracked here, honestly:
 | Tabla: 60-entry theka library ([sources](docs/TAALS.md)), 10–600 matras/min, laya, dayan and bayan levels, teep, beat display | ✅ Working |
 | Presets (10 to start, up to 50), your own thekas, JSON backup and restore | ✅ Working |
 | Keyboard shortcuts (listed in Settings), browser tests at phone, tablet and desktop sizes in Chromium and WebKit (Safari's engine) | ✅ Working |
+| Devanagari option: bols in the beat display, the tanpura’s swaras and taal names as written in Hindi notation (the rest of the app is in English) | ✅ Working |
 | Keeps the screen on while playing (Screen Wake Lock: Safari on iOS 16.4+, home-screen app on iOS 18.4+), on by default | ✅ Working |
 | Synthesized sound, no recordings: adjustable bayan glide on Ge, shimmering dayan overtones, softer strokes darker, tanpura jawari swirl and pitch settle. No CC0 tabla recordings were found, so every sound is synthesized | ✅ Working |
 | Practice tools: gradual tempo increase at sam (step, every how many cycles, up to a target), tap tempo, and a count-in before the theka starts | ✅ Working |
