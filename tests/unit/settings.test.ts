@@ -12,12 +12,26 @@ describe('sanitizeSettings', () => {
   it('keeps valid fields and repairs invalid ones', () => {
     const s = sanitizeSettings({
       master: { volume: 150, muted: true },
-      display: { layout: 'studio', motion: 'sideways' },
+      display: { layout: 'studio', motion: 'sideways', keepAwake: 'on' },
       audio: { latency: 'interactive', pauseWhenHidden: 'yes' },
+      pitch: { tonic: 30, cents: 12.4, referenceA4: 600, temperament: 'pythagorean' },
     });
     expect(s.master).toEqual({ volume: 100, muted: true });
-    expect(s.display).toEqual({ layout: 'studio', motion: 'system' });
+    expect(s.display).toEqual({ layout: 'studio', motion: 'system', keepAwake: true });
+    expect(s.pitch).toEqual({ tonic: 45, cents: 12, referenceA4: 466, temperament: 'just' });
     expect(s.audio).toEqual({ latency: 'interactive', pauseWhenHidden: false });
+  });
+
+  it('keeps the tuning and keep-awake choices', () => {
+    const s = sanitizeSettings({ pitch: { tonic: 71, cents: 0, referenceA4: 432, temperament: 'equal' }, display: { keepAwake: false } });
+    expect(s.pitch).toEqual({ tonic: 71, cents: 0, referenceA4: 432, temperament: 'equal' });
+    expect(s.display.keepAwake).toBe(false);
+  });
+
+  it('reads settings saved before the tuning options existed', () => {
+    const s = sanitizeSettings({ pitch: { tonic: 50, cents: -3 } });
+    expect(s.pitch).toEqual({ tonic: 50, cents: -3, referenceA4: 440, temperament: 'just' });
+    expect(s.display.keepAwake).toBe(true);
   });
 
   it('round-trips through JSON unchanged', () => {

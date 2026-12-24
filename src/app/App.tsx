@@ -7,6 +7,7 @@ import { ThekasScreen } from '../screens/ThekasScreen';
 import { settings } from '../state/store';
 import { installShortcuts, shortcutAnnouncement } from './keyboard';
 import './practice';
+import './wake';
 
 type Screen = 'studio' | 'settings' | 'thekas' | 'practice';
 

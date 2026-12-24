@@ -1,19 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { resolveStrokes } from '../../src/music/tabla/bols';
 import { THEKAS, THEKA_GROUPS, THEKA_SPECS, thekaById } from '../../src/music/tabla/catalog';
-import { DEFAULT_TABLA, sanitizeTabla, tablaPitch, teepAvailable } from '../../src/music/tabla/config';
+import { DEFAULT_TABLA, sanitizeTabla, tablaPitch, teepActive, teepAvailable } from '../../src/music/tabla/config';
 import { NotationError, formatTheka, parseMatra, parseTheka } from '../../src/music/tabla/notation';
 import { TaalSequencer, type StrokeEvent } from '../../src/music/tabla/sequencer';
 import {
   DEFAULT_LAYA_THRESHOLDS,
+  DEFAULT_RAMP,
   TEMPO_MAX,
   TEMPO_MIN,
   clampTempo,
   layaFor,
   layaRange,
   sanitizeLayaThresholds,
+  sanitizeRamp,
+  tapTempo,
 } from '../../src/music/tabla/tempo';
-import { tonicHz } from '../../src/music/tuning/pitch';
+import { ratioToCents, tonicHz, type Tuning } from '../../src/music/tuning/pitch';
 
 const TEEN = parseTheka('Dha Dhin Dhin Dha | Dha Dhin Dhin Dha | Dha Tin Tin Ta | Ta Dhin Dhin Dha', ['X', '2', '0', '3']);
 
@@ -311,28 +314,123 @@ describe('TaalSequencer', () => {
   });
 });
 
+describe('tap tempo', () => {
+  it('averages the last few taps', () => {
+    expect(tapTempo([0])).toBeNull();
+    expect(tapTempo([0, 0.5])).toBe(120);
+    expect(tapTempo([0, 0.5, 1.02, 1.5, 2.01])).toBe(119);
+    // Only the last six taps count.
+    expect(tapTempo([0, 1, 2, 2.5, 3, 3.5, 4, 4.5, 5])).toBe(120);
+  });
+
+  it('starts again after a pause', () => {
+    expect(tapTempo([0, 1, 2, 10, 10.25])).toBe(240);
+    expect(tapTempo([0, 1, 2, 10])).toBeNull();
+  });
+
+  it('stays in the tempo range', () => {
+    expect(tapTempo([0, 0.01])).toBe(600);
+    expect(tapTempo([0, 2.4, 4.8])).toBe(25);
+  });
+});
+
+describe('practice settings', () => {
+  it('sanitizes the ramp and count-in', () => {
+    expect(sanitizeRamp(undefined)).toEqual(DEFAULT_RAMP);
+    expect(sanitizeRamp({ on: true, step: 50, every: 0, target: 9999 })).toEqual({ on: true, step: 20, every: 1, target: 600 });
+    const known = () => true;
+    expect(sanitizeTabla({ countIn: 4 }, known).countIn).toBe(4);
+    expect(sanitizeTabla({ countIn: 5 }, known).countIn).toBe(0);
+    expect(sanitizeTabla({}, known).ramp).toEqual(DEFAULT_RAMP);
+  });
+});
+
+describe('tempo ramp', () => {
+  // Four matras of one bol each: a cycle lasts 4 beats.
+  const four = () => parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+
+  it('steps the tempo exactly at sam every N cycles until the target', () => {
+    const seq = new TaalSequencer(four(), 60, 0);
+    seq.setRamp({ step: 30, everyCycles: 2, target: 120 });
+    const { beats } = collect(seq, 30, 0.07);
+    const sams = beats.filter((b) => b.matra === 0);
+    expect(sams.map((b) => b.tempo).slice(0, 6)).toEqual([60, 60, 90, 90, 120, 120]);
+    // Cycles 0 and 1 at 60 (8 s), then cycles 2 and 3 at 90 (2 × 4 × 2/3 s).
+    expect(sams[2]!.time).toBeCloseTo(8, 9);
+    expect(sams[4]!.time).toBeCloseTo(8 + 16 / 3, 9);
+    // Each matra lasts 60/tempo of its cycle, with no drift.
+    const third = beats.filter((b) => b.cycle === 2);
+    for (let i = 1; i < third.length; i++) expect(third[i]!.time - third[i - 1]!.time).toBeCloseTo(60 / 90, 9);
+    expect(seq.ramping).toBe(false);
+  });
+
+  it('steps down toward a slower target, and never past it', () => {
+    const seq = new TaalSequencer(four(), 100, 0);
+    seq.setRamp({ step: 30, everyCycles: 1, target: 50 });
+    const { beats } = collect(seq, 40, 0.05);
+    expect(beats.filter((b) => b.matra === 0).map((b) => b.tempo).slice(0, 4)).toEqual([100, 70, 50, 50]);
+  });
+
+  it('lands on the same times however the scheduling windows fall', () => {
+    const a = new TaalSequencer(four(), 60, 0);
+    const b = new TaalSequencer(four(), 60, 0);
+    a.setRamp({ step: 7, everyCycles: 1, target: 200 });
+    b.setRamp({ step: 7, everyCycles: 1, target: 200 });
+    const ta = collect(a, 20, 0.013).strokes.map((x) => x.time);
+    const tb = collect(b, 20, 0.29).strokes.map((x) => x.time);
+    const n = Math.min(ta.length, tb.length);
+    expect(n).toBeGreaterThan(20);
+    for (let i = 0; i < n; i++) expect(ta[i]).toBeCloseTo(tb[i]!, 9);
+  });
+
+  it('stops when cleared, and counts afresh when set again', () => {
+    const seq = new TaalSequencer(four(), 60, 0);
+    seq.setRamp({ step: 10, everyCycles: 1, target: 200 });
+    collect(seq, 4.5);
+    expect(seq.currentTempo).toBe(70);
+    seq.setRamp(null);
+    collect(seq, 20);
+    expect(seq.currentTempo).toBe(70);
+    expect(seq.ramping).toBe(false);
+  });
+});
+
 describe('tabla config and pitch', () => {
+  const at = (tonic: number, extra: Partial<Tuning> = {}): Tuning => ({ tonic, cents: 0, referenceA4: 440, temperament: 'just', ...extra });
+
   it('tunes the dayan to Sa, an octave up with teep for low tonics', () => {
     const c3 = tonicHz(48);
-    expect(tablaPitch(48, 0, false, 0).dayanHz).toBeCloseTo(c3, 6);
-    expect(tablaPitch(48, 0, true, 0).dayanHz).toBeCloseTo(c3 * 2, 6);
+    expect(tablaPitch(at(48), false, 0).dayanHz).toBeCloseTo(c3, 6);
+    expect(tablaPitch(at(48), true, 0).dayanHz).toBeCloseTo(c3 * 2, 6);
     // Above F#3, teep doesn't apply.
     expect(teepAvailable(54)).toBe(true);
     expect(teepAvailable(55)).toBe(false);
-    expect(tablaPitch(60, 0, true, 0).dayanHz).toBeCloseTo(tonicHz(60), 6);
+    expect(tablaPitch(at(60), true, 0).dayanHz).toBeCloseTo(tonicHz(60), 6);
+  });
+
+  it('always plays an octave up below C3', () => {
+    expect(teepActive(47, false)).toBe(true);
+    expect(tablaPitch(at(45), false, 0).dayanHz).toBeCloseTo(220, 6); // A2 → A3
+    expect(teepActive(48, false)).toBe(false);
+  });
+
+  it('follows the concert pitch', () => {
+    expect(tablaPitch(at(57, { referenceA4: 432 }), false, 0).dayanHz).toBeCloseTo(216, 6);
   });
 
   it('keeps the bayan in the bass register near Pa, and follows its tuning', () => {
-    for (let midi = 48; midi <= 66; midi++) {
-      const { dayanHz, bayanHz } = tablaPitch(midi, 0, true, 0);
+    for (let midi = 45; midi <= 71; midi++) {
+      const { dayanHz, bayanHz } = tablaPitch(at(midi), true, 0);
       expect(bayanHz).toBeGreaterThanOrEqual(70);
       expect(bayanHz).toBeLessThan(140);
       // Pa of the dayan, in some octave.
       const octaves = Math.log2((dayanHz * 1.5) / bayanHz);
       expect(octaves).toBeCloseTo(Math.round(octaves), 9);
     }
-    const base = tablaPitch(49, 0, true, 0).bayanHz;
-    expect(tablaPitch(49, 0, true, 2).bayanHz / base).toBeCloseTo(2 ** (2 / 12), 9);
+    const base = tablaPitch(at(49), true, 0).bayanHz;
+    expect(tablaPitch(at(49), true, 2).bayanHz / base).toBeCloseTo(2 ** (2 / 12), 9);
+    const equal = tablaPitch(at(49, { temperament: 'equal' }), true, 0).bayanHz;
+    expect(ratioToCents(base / equal)).toBeCloseTo(1.955, 2); // a just fifth is 2¢ wider
   });
 
   it('sanitizes stored config, falling back per field', () => {

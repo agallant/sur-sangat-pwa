@@ -3,14 +3,20 @@ import type { OfflineRenderer } from '../../audio/render/OfflineRenderer';
 import type { LookaheadClock, ScheduleTask } from '../../audio/scheduling/LookaheadClock';
 import type { Instrument } from '../../audio/types';
 import { BAYAN_STROKES, DAYAN_STROKES } from '../../music/tabla/bols';
-import { DEFAULT_TABLA, type TablaConfig } from '../../music/tabla/config';
+import { DEFAULT_TABLA, bayanBendCents, type TablaConfig } from '../../music/tabla/config';
 import type { ParsedTheka } from '../../music/tabla/notation';
-import { TaalSequencer, type BeatEvent, type StrokeEvent } from '../../music/tabla/sequencer';
+import { TaalSequencer, type BeatEvent, type StrokeEvent, type TempoRamp } from '../../music/tabla/sequencer';
+import type { RampSettings } from '../../music/tabla/tempo';
 import { rng } from '../tanpura/synth';
 import { isRinging, type StrokeKind, type StrokeRenderParams } from './strokes';
 
 /** Variants rendered per stroke; the player picks among them so repeats differ. */
 export const STROKE_VARIANTS = 3;
+/**
+ * How far each variant's Ge glide is from the setting. Variant 0 is exact: it is the only one
+ * played when natural variation is off.
+ */
+export const GE_BEND_SPREAD: readonly number[] = [1, 0.8, 1.2];
 const RERENDER_DELAY_MS = 250;
 const MAX_CACHED_BUFFERS = 64;
 const BEAT_LOG = 64;
@@ -22,10 +28,34 @@ const MAX_JITTER_S = 0.006;
 /** Time constant of the glide to a new playback rate when the drums are retuned. */
 const RETUNE_GLIDE_S = 0.03;
 
+/**
+ * Low-pass cutoff for a stroke played at `level` (1 is a full-strength stroke): a hand that
+ * strikes harder excites more of the head's upper modes, so softer strokes are darker, not just
+ * quieter. Full strength is left open (the buffers are voiced for it).
+ */
+export function toneCutoffHz(level: number): number {
+  const l = Math.min(1, Math.max(0, level));
+  return 1800 * 2 ** (l * 3.5);
+}
+
 type Drum = 'dayan' | 'bayan';
+
+/** Level of the count-in strokes: the first a little stronger, like a spoken "one". */
+const COUNT_IN_FIRST = 0.75;
+const COUNT_IN_REST = 0.55;
+
+function rampOf(r: RampSettings): TempoRamp | null {
+  return r.on ? { step: r.step, everyCycles: r.every, target: r.target } : null;
+}
+
+function sameRamp(a: RampSettings, b: RampSettings): boolean {
+  return a.on === b.on && a.step === b.step && a.every === b.every && a.target === b.target;
+}
 
 interface Voice {
   source: AudioBufferSourceNode;
+  /** Softer strokes are darker as well as quieter. */
+  tone: BiquadFilterNode;
   gain: GainNode;
   bufferHz: number;
   detune: number;
@@ -69,6 +99,13 @@ export class TablaInstrument implements Instrument {
   private readonly random = rng(0x7ab1a);
   private readonly beats: BeatEvent[] = [];
   private isPlaying = false;
+  private readonly tempoListeners = new Set<(tempo: number) => void>();
+  /** Last tempo the sequencer was seen to reach, so each change is announced once. */
+  private scheduledTempo = 0;
+  /** A tempo this instrument announced, expected back once through `setConfig` (and ignored). */
+  private echoTempo: number | null = null;
+  private readonly tempoTimers = new Set<ReturnType<typeof setTimeout>>();
+  private countInEnd = 0;
   private readonly task: ScheduleTask = (until, now) => this.schedule(until, now);
 
   constructor(
@@ -86,6 +123,20 @@ export class TablaInstrument implements Instrument {
 
   get tempo(): number {
     return this.sequencer?.currentTempo ?? this.config.tempo;
+  }
+
+  /** Audio time the count-in ends (sam), or 0 when there is none. */
+  get countInUntil(): number {
+    return this.countInEnd;
+  }
+
+  /**
+   * Calls `listener` when the tempo changes by itself (a ramp step), at the moment that sam is
+   * heard, so the tempo shown follows the sound.
+   */
+  onTempoChange(listener: (tempo: number) => void): () => void {
+    this.tempoListeners.add(listener);
+    return () => this.tempoListeners.delete(listener);
   }
 
   async attach(ctx: BaseAudioContext, output: AudioNode): Promise<void> {
@@ -116,17 +167,35 @@ export class TablaInstrument implements Instrument {
   }
 
   setConfig(config: TablaConfig): void {
+    const prev = this.config;
     this.config = config;
     if (!this.ctx) return;
+    if (prev.bayanGlide !== config.bayanGlide) this.scheduleRerender();
     this.applyMix();
-    this.sequencer?.setTempo(config.tempo, (this.ctx as AudioContext).currentTime);
+    if (config.tempo !== prev.tempo) {
+      if (config.tempo === this.echoTempo) {
+        // Our own ramp step coming back from the settings: the sequencer is already there, or
+        // past it if the lookahead ran ahead.
+        this.echoTempo = null;
+      } else {
+        this.sequencer?.setTempo(config.tempo, (this.ctx as AudioContext).currentTime);
+        this.scheduledTempo = this.sequencer?.currentTempo ?? 0;
+      }
+    }
+    if (!sameRamp(prev.ramp, config.ramp)) this.sequencer?.setRamp(rampOf(config.ramp));
   }
 
   start(when: number): void {
     if (!this.ctx || !this.clock || !this.theka || this.isPlaying) return;
     this.isPlaying = true;
     this.beats.length = 0;
-    this.sequencer = new TaalSequencer(this.theka, this.config.tempo, when);
+    const spm = 60 / this.config.tempo;
+    const count = this.config.countIn;
+    for (let i = 0; i < count; i++) this.strike('dayan', 'te', when + i * spm, i === 0 ? COUNT_IN_FIRST : COUNT_IN_REST, 0);
+    this.countInEnd = count > 0 ? when + count * spm : 0;
+    this.sequencer = new TaalSequencer(this.theka, this.config.tempo, when + count * spm);
+    this.sequencer.setRamp(rampOf(this.config.ramp));
+    this.scheduledTempo = this.config.tempo;
     this.clock.add(this.task);
   }
 
@@ -135,6 +204,9 @@ export class TablaInstrument implements Instrument {
     this.isPlaying = false;
     this.clock?.remove(this.task);
     this.sequencer = null;
+    this.countInEnd = 0;
+    for (const t of this.tempoTimers) clearTimeout(t);
+    this.tempoTimers.clear();
     // Drop beats scheduled after the stop, so the display doesn't run on.
     while (this.beats.length > 0 && this.beats[this.beats.length - 1]!.time >= when) this.beats.pop();
     for (const drum of ['dayan', 'bayan'] as const) {
@@ -170,8 +242,23 @@ export class TablaInstrument implements Instrument {
     for (const b of beats) {
       this.beats.push(b);
       if (this.beats.length > BEAT_LOG) this.beats.shift();
+      if (b.tempo !== this.scheduledTempo) {
+        this.scheduledTempo = b.tempo;
+        this.announceTempo(b.tempo, b.time - now);
+      }
     }
     for (const s of strokes) this.play(s, now);
+  }
+
+  private announceTempo(tempo: number, delay: number): void {
+    const timer = setTimeout(() => {
+      this.tempoTimers.delete(timer);
+      // Listeners update the settings, which come straight back through `setConfig`.
+      this.echoTempo = tempo;
+      for (const l of this.tempoListeners) l(tempo);
+      this.echoTempo = null;
+    }, Math.max(0, delay * 1000));
+    this.tempoTimers.add(timer);
   }
 
   private play(ev: StrokeEvent, now: number): void {
@@ -188,7 +275,9 @@ export class TablaInstrument implements Instrument {
     const samples = this.bank.get(stroke);
     const out = drum === 'dayan' ? this.dayanGain : this.bayanGain;
     if (!samples || samples.length === 0 || !out) return;
-    const sample = samples[Math.floor(this.random() * samples.length)]!;
+    // With natural variation off every stroke is the same exact sample; on, one of the variants.
+    const pick = Math.floor(this.random() * samples.length);
+    const sample = samples[variation > 0 ? pick : 0]!;
     const targetHz = drum === 'dayan' ? this.dayanHz : this.bayanHz;
     const detune = 2 ** (((this.random() * 2 - 1) * 4 * variation) / 1200);
 
@@ -197,12 +286,18 @@ export class TablaInstrument implements Instrument {
     const source = ctx.createBufferSource();
     source.buffer = sample.buffer;
     source.playbackRate.value = (targetHz / sample.hz) * detune;
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.Q.value = 0.5;
+    tone.frequency.value = Math.min(toneCutoffHz(level), ctx.sampleRate * 0.45);
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(Math.max(0, Math.min(1.2, level)), time);
-    source.connect(gain);
+    source.connect(tone);
+    tone.connect(gain);
     gain.connect(out);
     const voice: Voice = {
       source,
+      tone,
       gain,
       bufferHz: sample.hz,
       detune,
@@ -211,6 +306,7 @@ export class TablaInstrument implements Instrument {
     };
     source.start(time);
     source.onended = () => {
+      tone.disconnect();
       gain.disconnect();
       this.voices[drum].delete(voice);
     };
@@ -249,6 +345,7 @@ export class TablaInstrument implements Instrument {
     stopSource(v.source, Math.min(when, v.start));
     v.stopAt = Math.min(v.stopAt, v.start);
     this.voices[drum].delete(v);
+    v.tone.disconnect();
     v.gain.disconnect();
   }
 
@@ -286,12 +383,16 @@ export class TablaInstrument implements Instrument {
     const ctx = this.ctx;
     if (!ctx) return;
     const generation = ++this.renderGeneration;
-    const wanted: { stroke: StrokeKind; hz: number; variant: number; key: string }[] = [];
+    const wanted: { stroke: StrokeKind; hz: number; variant: number; bend: number; key: string }[] = [];
     for (const stroke of DAYAN_STROKES) {
-      for (let v = 0; v < STROKE_VARIANTS; v++) wanted.push({ stroke, hz: this.dayanHz, variant: v, key: `${stroke}:${this.dayanHz.toFixed(2)}:${v}` });
+      for (let v = 0; v < STROKE_VARIANTS; v++) wanted.push({ stroke, hz: this.dayanHz, variant: v, bend: 0, key: `${stroke}:${this.dayanHz.toFixed(2)}:${v}` });
     }
+    const bend = bayanBendCents(this.config.bayanGlide);
     for (const stroke of BAYAN_STROKES) {
-      for (let v = 0; v < STROKE_VARIANTS; v++) wanted.push({ stroke, hz: this.bayanHz, variant: v, key: `${stroke}:${this.bayanHz.toFixed(2)}:${v}` });
+      for (let v = 0; v < STROKE_VARIANTS; v++) {
+        const b = stroke === 'ge' ? bend * GE_BEND_SPREAD[v]! : 0;
+        wanted.push({ stroke, hz: this.bayanHz, variant: v, bend: b, key: `${stroke}:${this.bayanHz.toFixed(2)}:${b.toFixed(1)}:${v}` });
+      }
     }
     // Hold on to every buffer this bank needs before rendering: inserting new ones can evict
     // older entries from the cache, and the bank must not lose them.
@@ -306,7 +407,7 @@ export class TablaInstrument implements Instrument {
     const missing = wanted.filter((w) => !retained.has(w.key));
     if (missing.length > 0) {
       const data = await this.renderer.render(
-        missing.map((w) => ({ stroke: w.stroke, hz: w.hz, sampleRate: ctx.sampleRate, seed: 101 + w.variant * 7919 + w.stroke.charCodeAt(0) * 31 })),
+        missing.map((w) => ({ stroke: w.stroke, hz: w.hz, bend: w.bend, sampleRate: ctx.sampleRate, seed: 101 + w.variant * 7919 + w.stroke.charCodeAt(0) * 31 })),
       );
       missing.forEach((w, i) => {
         const samples = data[i]!;

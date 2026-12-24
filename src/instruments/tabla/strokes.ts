@@ -11,7 +11,14 @@
  *   Higher modes are inharmonic and die quickly.
  * - Closed strokes ("Te", "Ra", "Ka") are damped by the hand: a short pitched thump and a slap.
  * - The bayan's "Ge" is a deep, slowly decaying boom whose pitch starts a little high (the head is
- *   stretched by the strike) and settles.
+ *   stretched by the strike) and settles, then rises as the heel of the hand presses into the
+ *   head: the "ghe" glide (`bend`, in cents).
+ * - A circular membrane's modes come in pairs that the syahi and uneven tension split by a hair,
+ *   so each harmonic is rendered as two close partials. They beat slowly against each other: the
+ *   shimmer of a ringing dayan.
+ * - The finger touches the head for a moment: about half a millisecond for a sharp rim stroke,
+ *   several for a soft stroke on the syahi. That contact acts as a low-pass on the modes (the
+ *   spectrum of a raised-cosine pulse), so the same stroke stays as bright or soft at any pitch.
  * - Every stroke has a short noisy contact transient, low-passed to taste.
  *
  * Several variants of each stroke are rendered with different seeds and the player picks among
@@ -30,6 +37,8 @@ export interface StrokeRenderParams {
   hz: number;
   sampleRate: number;
   seed: number;
+  /** Upward glide in cents after a "Ge" (the heel of the hand pressing the bayan's head). */
+  bend?: number;
 }
 
 interface Mode {
@@ -53,6 +62,10 @@ interface StrokeModel {
   noiseTau: number;
   /** Peak level of the finished buffer, which sets the balance between strokes. */
   peak: number;
+  /** How long the finger touches the head, in seconds (shapes the brightness). */
+  contact: number;
+  /** Split between the two partials of each harmonic, as a fraction of its frequency. */
+  split: number;
 }
 
 // Inharmonic upper modes shared by the dayan's ringing strokes.
@@ -80,6 +93,8 @@ const MODELS: Record<StrokeKind, StrokeModel> = {
     noiseHz: 6500,
     noiseTau: 0.004,
     peak: 0.8,
+    contact: 0.0006,
+    split: 0.0025,
   },
   tin: {
     modes: [
@@ -97,6 +112,8 @@ const MODELS: Record<StrokeKind, StrokeModel> = {
     noiseHz: 3500,
     noiseTau: 0.004,
     peak: 0.75,
+    contact: 0.0011,
+    split: 0.002,
   },
   tun: {
     modes: [
@@ -112,6 +129,8 @@ const MODELS: Record<StrokeKind, StrokeModel> = {
     noiseHz: 1800,
     noiseTau: 0.005,
     peak: 0.8,
+    contact: 0.0024,
+    split: 0.0012,
   },
   te: {
     modes: [
@@ -127,6 +146,8 @@ const MODELS: Record<StrokeKind, StrokeModel> = {
     noiseHz: 2600,
     noiseTau: 0.012,
     peak: 0.62,
+    contact: 0.0014,
+    split: 0,
   },
   ra: {
     modes: [
@@ -141,6 +162,8 @@ const MODELS: Record<StrokeKind, StrokeModel> = {
     noiseHz: 3800,
     noiseTau: 0.009,
     peak: 0.45,
+    contact: 0.0011,
+    split: 0,
   },
   ge: {
     modes: [
@@ -157,6 +180,8 @@ const MODELS: Record<StrokeKind, StrokeModel> = {
     noiseHz: 900,
     noiseTau: 0.006,
     peak: 0.9,
+    contact: 0.0035,
+    split: 0.003,
   },
   ka: {
     modes: [
@@ -171,10 +196,41 @@ const MODELS: Record<StrokeKind, StrokeModel> = {
     noiseHz: 1400,
     noiseTau: 0.02,
     peak: 0.6,
+    contact: 0.002,
+    split: 0,
   },
 };
 
 const BLOCK = 64;
+/** The pitch the stroke models were voiced at; contact shaping is relative to it. */
+const REFERENCE_HZ = 277;
+/** Delay and time constant of the "ghe" glide's rise. */
+const BEND_DELAY_S = 0.025;
+const BEND_TAU_S = 0.11;
+
+/** Spectrum of a raised-cosine contact pulse of `t` seconds at `f` Hz (1 at 0 Hz). */
+export function contactSpectrum(f: number, t: number): number {
+  const x = f * t;
+  if (x === 0) return 1;
+  if (Math.abs(x - 1) < 1e-6) return 0.5;
+  const sinc = Math.sin(Math.PI * x) / (Math.PI * x);
+  return Math.abs(sinc / (1 - x * x));
+}
+
+/**
+ * Level of a mode at `f` relative to the same mode at the reference pitch, for a contact of `t`
+ * seconds: higher drums lose a little of their top, lower ones gain a little. Clamped, so a mode
+ * near a zero of the pulse spectrum is never wiped out or blown up.
+ */
+function contactWeight(f: number, fRef: number, t: number): number {
+  const r = contactSpectrum(f, t) / Math.max(1e-3, contactSpectrum(fRef, t));
+  return Math.min(1.6, Math.max(0.3, r));
+}
+
+/** 0 → 1 over the "ghe" glide: a short wait after the strike, then a smooth rise. */
+export function bendShape(t: number): number {
+  return t <= BEND_DELAY_S ? 0 : 1 - Math.exp(-(t - BEND_DELAY_S) / BEND_TAU_S);
+}
 
 /** Seconds the stroke's buffer lasts. */
 export function strokeDuration(stroke: StrokeKind): number {
@@ -208,16 +264,31 @@ export function* strokeSteps(p: StrokeRenderParams): Generator<void, Float32Arra
   const vary = (x: number, amount: number) => x * (1 + (rand() * 2 - 1) * amount);
   const nyquist = sr * 0.45;
 
-  const modes = model.modes
-    .map((m) => ({
-      // Harmonic modes keep their ratio (that is what gives the pitch); the others wander a bit.
-      ratio: Number.isInteger(m.ratio) ? m.ratio * (1 + (rand() * 2 - 1) * 0.002) : vary(m.ratio, 0.02),
-      amp: vary(m.amp, 0.12),
-      tau: vary(m.tau, 0.1),
-    }))
-    .filter((m) => p.hz * m.ratio < nyquist);
+  const contactT = vary(model.contact, 0.15);
+  const modes: { ratio: number; amp: number; tau: number }[] = [];
+  for (const m of model.modes) {
+    // Harmonic modes keep their ratio (that is what gives the pitch); the others wander a bit.
+    const harmonic = Number.isInteger(m.ratio);
+    const ratio = harmonic ? m.ratio * (1 + (rand() * 2 - 1) * 0.002) : vary(m.ratio, 0.02);
+    if (p.hz * ratio >= nyquist) continue;
+    const amp = vary(m.amp, 0.12) * contactWeight(p.hz * ratio, m.ratio * REFERENCE_HZ, contactT);
+    const tau = vary(m.tau, 0.1);
+    // Split harmonic modes into two close partials that beat slowly (the fundamental less so).
+    const split = harmonic ? model.split * (m.ratio === 1 ? 0.5 : 1) * (0.6 + rand() * 0.8) : 0;
+    if (split > 0) {
+      const share = 0.55 + rand() * 0.15;
+      modes.push({ ratio: ratio * (1 - split / 2), amp: amp * share, tau });
+      modes.push({ ratio: ratio * (1 + split / 2), amp: amp * (1 - share), tau: tau * 0.9 });
+    } else {
+      modes.push({ ratio, amp, tau });
+    }
+  }
   const glideCents = vary(model.glideCents, 0.3);
   const glideTau = model.glideTau;
+  // The glide is rendered exactly as asked: the player spreads it across variants (see
+  // `GE_BEND_SPREAD`), so it stays fixed when natural variation is off.
+  const bend = p.stroke === 'ge' ? Math.max(0, p.bend ?? 0) : 0;
+  const cents = (t: number) => glideCents * Math.exp(-t / glideTau) + (bend > 0 ? bend * bendShape(t) : 0);
 
   for (const m of modes) {
     const phase0 = rand() * 0.6; // strikes start near zero phase: a clean transient
@@ -228,7 +299,8 @@ export function* strokeSteps(p: StrokeRenderParams): Generator<void, Float32Arra
     for (let b = 0; b < life; b += BLOCK) {
       const len = Math.min(BLOCK, life - b);
       const tMid = (b + len / 2) / sr;
-      const f = p.hz * m.ratio * 2 ** ((glideCents * Math.exp(-tMid / glideTau)) / 1200);
+      const f = p.hz * m.ratio * 2 ** (cents(tMid) / 1200);
+      if (f >= nyquist) break;
       const w = (2 * Math.PI * f) / sr;
       const cw = Math.cos(w);
       const sw = Math.sin(w);

@@ -142,6 +142,93 @@ describe('offline', () => {
   });
 });
 
+describe('tuning and screen', () => {
+  it('retunes Sa when the concert pitch changes', async () => {
+    const { page, errors } = await openApp(browser, PHONE);
+    await page.getByLabel('Pitch (Sa)').selectOption({ label: 'A3' });
+    await expect.poll(() => page.locator('.pitch__hz').textContent()).toBe('220.0 Hz');
+    await page.locator('.pitch__tuning summary').click();
+    const a = page.getByRole('slider', { name: 'Concert pitch (A)' });
+    await a.fill('432');
+    await expect.poll(() => page.locator('.pitch__hz').textContent()).toBe('216.0 Hz');
+    await page.getByRole('radio', { name: 'Equal-tempered' }).click();
+    await expect.poll(() => page.locator('.pitch__tuning summary').textContent()).toContain('A = 432 Hz, equal');
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
+  it('keeps the screen on while playing and lets it sleep after', async () => {
+    const { page, errors } = await openApp(browser, PHONE);
+    // Count the wake locks the page holds, through the real API.
+    await page.evaluate(() => {
+      const w = window as unknown as { __locks: number };
+      w.__locks = 0;
+      const request = navigator.wakeLock.request.bind(navigator.wakeLock);
+      navigator.wakeLock.request = async (type) => {
+        const s = await request(type);
+        w.__locks += 1;
+        s.addEventListener('release', () => (w.__locks -= 1));
+        return s;
+      };
+    });
+    const locks = () => page.evaluate(() => (window as unknown as { __locks: number }).__locks);
+    await page.getByRole('button', { name: 'Play tanpura' }).click();
+    await page.getByRole('button', { name: 'Stop tanpura' }).waitFor({ timeout: 20_000 });
+    await expect.poll(locks).toBe(1);
+    await page.getByRole('button', { name: 'Stop tanpura' }).click();
+    await expect.poll(locks).toBe(0);
+
+    await page.evaluate(() => (location.hash = '#settings'));
+    const keepOn = page.getByRole('switch', { name: /Keep the screen on/ });
+    await expect.poll(() => keepOn.getAttribute('aria-checked')).toBe('true');
+    await keepOn.click();
+    await page.evaluate(() => (location.hash = ''));
+    await page.getByRole('button', { name: 'Play tanpura' }).click();
+    await page.getByRole('button', { name: 'Stop tanpura' }).waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(300);
+    expect(await locks()).toBe(0);
+    await page.getByRole('button', { name: 'Stop tanpura' }).click();
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+});
+
+describe('practice tools', () => {
+  it('sets the tempo from taps', async () => {
+    const { page, errors } = await openApp(browser, PHONE);
+    const tap = page.getByRole('button', { name: 'Tap tempo' });
+    for (let i = 0; i < 5; i++) {
+      await tap.dispatchEvent('pointerdown');
+      await page.waitForTimeout(500);
+    }
+    const tempo = Number(await page.locator('.tempo__number').first().textContent());
+    // Five taps half a second apart: 120, give or take the browser's timer jitter.
+    expect(tempo).toBeGreaterThan(108);
+    expect(tempo).toBeLessThan(132);
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
+  it('steps the tempo up at sam while the tabla plays', async () => {
+    const { page, errors } = await openApp(browser, PHONE);
+    // Dadra (6 matras) at 320: a cycle lasts about 1.1 s.
+    await page.locator('#theka-select').selectOption('t72');
+    await page.getByRole('button', { name: '320' }).click();
+    await page.locator('summary', { hasText: 'Practice' }).click();
+    await page.getByRole('switch', { name: /Gradual tempo change/ }).click();
+    await page.getByRole('slider', { name: 'Every' }).fill('1');
+    await page.getByRole('slider', { name: 'Step' }).fill('10');
+    await page.getByRole('slider', { name: 'Target tempo' }).fill('340');
+    await page.getByRole('button', { name: 'Play tabla' }).click();
+    await page.getByRole('button', { name: 'Stop tabla' }).waitFor({ timeout: 20_000 });
+    await expect.poll(() => page.locator('.tempo__number').first().textContent(), { timeout: 10_000 }).toBe('340');
+    await page.getByText('At the target, 340').waitFor();
+    await page.getByRole('button', { name: 'Stop tabla' }).click();
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+});
+
 describe('practice log and foot pedal', () => {
   it('shows logged sessions and the week, exports and clears them', async () => {
     const context = await browser.newContext(PHONE);

@@ -18,6 +18,12 @@ describe('string tuning', () => {
     expect(tuneStrings(sa, 'off')[0]!.hz).toBeNull();
   });
 
+  it('tunes the first string equal-tempered when asked', () => {
+    expect(tuneStrings(sa, 'pa', 'equal')[0]!.hz).toBeCloseTo(100 * 2 ** (7 / 12), 10);
+    expect(tuneStrings(sa, 'ma', 'equal')[0]!.hz).toBeCloseTo(100 * 2 ** (5 / 12), 10);
+    expect(tuneStrings(sa, 'pa', 'equal')[1]!.hz).toBe(200);
+  });
+
   it('tunes the jodi to Sa and the last string an octave lower', () => {
     const t = tuneStrings(sa, 'pa');
     expect(t[1]!.hz).toBe(200);

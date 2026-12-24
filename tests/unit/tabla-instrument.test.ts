@@ -2,17 +2,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { AudioContextManager } from '../../src/audio/AudioContextManager';
 import { AudioEngine } from '../../src/audio/AudioEngine';
 import { LookaheadClock } from '../../src/audio/scheduling/LookaheadClock';
-import { STROKE_VARIANTS, TablaInstrument, type StrokeRenderer } from '../../src/instruments/tabla/TablaInstrument';
+import { GE_BEND_SPREAD, STROKE_VARIANTS, TablaInstrument, toneCutoffHz, type StrokeRenderer } from '../../src/instruments/tabla/TablaInstrument';
 import { inlineStrokeRenderer } from '../../src/instruments/tabla/renderer';
 import { InlineRenderer } from '../../src/audio/render/OfflineRenderer';
-import { renderStroke, strokeDuration, strokeSteps, type StrokeKind } from '../../src/instruments/tabla/strokes';
+import { bendShape, contactSpectrum, renderStroke, strokeDuration, strokeSteps, type StrokeKind, type StrokeRenderParams } from '../../src/instruments/tabla/strokes';
 import { TanpuraInstrument } from '../../src/instruments/tanpura/TanpuraInstrument';
 import { inlineStringRenderer } from '../../src/instruments/tanpura/renderer';
 import { BAYAN_STROKES, DAYAN_STROKES } from '../../src/music/tabla/bols';
 import { thekaById } from '../../src/music/tabla/catalog';
-import { DEFAULT_TABLA, type TablaConfig } from '../../src/music/tabla/config';
+import { DEFAULT_TABLA, bayanBendCents, type TablaConfig } from '../../src/music/tabla/config';
 import { parseTheka } from '../../src/music/tabla/notation';
-import { FakeAudioContext, type FakeBufferSource, type FakeGain } from '../fakes/fakeAudioContext';
+import { FakeAudioContext, type FakeBiquad, type FakeBufferSource, type FakeGain } from '../fakes/fakeAudioContext';
 import { ManualTicker } from '../fakes/manualTicker';
 
 const SR = 8000;
@@ -88,6 +88,106 @@ describe('renderStroke', () => {
   });
 });
 
+describe('stroke detail', () => {
+  const HI = 48000;
+  /** Strength of frequency `f` in a Hann window of `w` seconds starting at `t`. */
+  function level(x: Float32Array, f: number, t: number, w = 0.05): number {
+    const start = Math.floor(t * HI);
+    const n = Math.floor(w * HI);
+    let re = 0;
+    let im = 0;
+    for (let j = 0; j < n; j++) {
+      const h = 0.5 - 0.5 * Math.cos((2 * Math.PI * j) / n);
+      re += x[start + j]! * h * Math.cos((2 * Math.PI * f * j) / HI);
+      im += x[start + j]! * h * Math.sin((2 * Math.PI * f * j) / HI);
+    }
+    return Math.hypot(re, im);
+  }
+  /** Frequency with the most energy near `around` (±40%), in 1-cent steps. */
+  function peakHz(x: Float32Array, around: number, t: number): number {
+    let best = 0;
+    let bestHz = around;
+    for (let c = -600; c <= 600; c++) {
+      const f = around * 2 ** (c / 1200);
+      const l = level(x, f, t, 0.08);
+      if (l > best) {
+        best = l;
+        bestHz = f;
+      }
+    }
+    return bestHz;
+  }
+  const cents = (a: number, b: number) => 1200 * Math.log2(a / b);
+
+  it('glides the Ge up as the hand presses the bayan, by the amount asked', () => {
+    const flat = renderStroke({ stroke: 'ge', hz: 100, sampleRate: HI, seed: 3 });
+    const pressed = renderStroke({ stroke: 'ge', hz: 100, sampleRate: HI, seed: 3, bend: 150 });
+    expect(Math.abs(cents(peakHz(flat, 100, 0.5), 100))).toBeLessThan(15);
+    const late = cents(peakHz(pressed, 100, 0.5), 100);
+    expect(late).toBeGreaterThan(100); // 150 cents, ±25% per variant
+    expect(late).toBeLessThan(200);
+    // It rises: lower soon after the strike than later.
+    expect(cents(peakHz(pressed, 100, 0.1), 100)).toBeLessThan(late - 30);
+    expect(bendShape(0)).toBe(0);
+    expect(bendShape(2)).toBeCloseTo(1, 6);
+  });
+
+  it('only the Ge glides', () => {
+    expect(renderStroke({ stroke: 'ka', hz: 100, sampleRate: SR, seed: 3, bend: 150 })).toEqual(renderStroke({ stroke: 'ka', hz: 100, sampleRate: SR, seed: 3 }));
+    expect(renderStroke({ stroke: 'na', hz: 277, sampleRate: SR, seed: 3, bend: 150 })).toEqual(renderStroke({ stroke: 'na', hz: 277, sampleRate: SR, seed: 3 }));
+  });
+
+  it('lets a ringing Na shimmer: its harmonics beat instead of fading smoothly', () => {
+    const na = renderStroke({ stroke: 'na', hz: 277, sampleRate: HI, seed: 9 });
+    const env = Array.from({ length: 12 }, (_, i) => level(na, 554, 0.05 + i * 0.06));
+    // A smooth decay never rises; split modes make the level dip and come back.
+    const rises = env.slice(1).filter((v, i) => v > env[i]! * 1.05).length;
+    expect(rises).toBeGreaterThan(0);
+  });
+
+  it('keeps the rim stroke bright but trims the top of a high-tuned dayan', () => {
+    const top = (hz: number) => {
+      const x = renderStroke({ stroke: 'na', hz, sampleRate: HI, seed: 9 });
+      return level(x, hz * 5, 0.02) / level(x, hz * 2, 0.02);
+    };
+    expect(top(450)).toBeLessThan(top(277));
+    expect(top(180)).toBeGreaterThan(top(277) * 0.9);
+    expect(contactSpectrum(0, 0.001)).toBe(1);
+    expect(contactSpectrum(2000, 0.001)).toBeCloseTo(0, 9); // first zero at 2/T
+  });
+
+  it('darkens softer strokes', () => {
+    expect(toneCutoffHz(1)).toBeGreaterThan(18000);
+    expect(toneCutoffHz(0.5)).toBeLessThan(toneCutoffHz(0.8));
+    expect(toneCutoffHz(0.2)).toBeGreaterThan(1800);
+  });
+
+  it('plays each stroke through a low-pass set by its level', async () => {
+    // Teentaal at 120 with no variation: sam is accented, the khali's Ta is not.
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 });
+    inst.start(0);
+    run(4.6);
+    const levels = new Set<number>();
+    for (const src of ctx.sources) {
+      const tone = src.connections[0] as FakeBiquad;
+      const level = voiceGain(src).gain.events[0]!.value;
+      levels.add(Number(level.toFixed(3)));
+      expect(tone.type).toBe('lowpass');
+      expect(tone.frequency.value).toBeCloseTo(Math.min(toneCutoffHz(level), ctx.sampleRate * 0.45), 6);
+    }
+    expect(levels.size).toBeGreaterThan(1); // more than one level was checked
+  });
+
+  it('plays the same exact sample every time when natural variation is off', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 240, variation: 0, bayanGlide: 60 }, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(4);
+    const ge = ctx.sources.filter((s) => busOf(s) === busOf(ctx.sources[1]!) && s.buffer!.duration > 1);
+    expect(ge.length).toBeGreaterThan(2);
+    expect(new Set(ge.map((s) => s.buffer)).size).toBe(1);
+  });
+});
+
 async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')!.parsed, renderer: StrokeRenderer = inlineStrokeRenderer()) {
   const ctx = new FakeAudioContext({ sampleRate: SR });
   ctx.state = 'running';
@@ -109,8 +209,12 @@ async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')
 
 /** Which drum a source plays through: its gain goes to the dayan or bayan bus. */
 function busOf(src: FakeBufferSource): unknown {
-  const gain = src.connections[0] as FakeGain;
-  return gain.connections[0];
+  return voiceGain(src).connections[0];
+}
+
+/** A stroke's own gain: source → tone filter → gain. */
+function voiceGain(src: FakeBufferSource): FakeGain {
+  return (src.connections[0] as FakeBiquad).connections[0] as FakeGain;
 }
 
 describe('TablaInstrument', () => {
@@ -197,6 +301,110 @@ describe('TablaInstrument', () => {
     expect(dayan.length).toBeGreaterThan(1);
   });
 
+  it('counts in with light dayan strokes, then starts the theka at sam', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0, countIn: 4 }, four);
+    inst.start(1);
+    run(3.6);
+    const starts = ctx.sources.map((s) => s.startedAt!).sort((a, b) => a - b);
+    // Four count-in strokes half a second apart, then Dha (both drums) at sam, 1 + 4 × 0.5 = 3 s.
+    expect(starts.slice(0, 4)).toEqual([1, 1.5, 2, 2.5]);
+    expect(starts.filter((t) => Math.abs(t - 3) < 1e-9)).toHaveLength(2);
+    expect(inst.countInUntil).toBe(3);
+    expect(inst.recentBeats()[0]!.time).toBe(3);
+  });
+
+  it('cancels a count-in still to come when stopped', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0, countIn: 8 });
+    inst.start(0.5);
+    run(1);
+    inst.stop(ctx.currentTime);
+    const later = ctx.sources.filter((s) => s.startedAt! > ctx.currentTime);
+    expect(later.length).toBeGreaterThan(0);
+    for (const s of later) expect(s.stoppedAt).not.toBeNull();
+    expect(inst.countInUntil).toBe(0);
+  });
+
+  it('ramps the tempo at sam and tells listeners as each step is heard', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0, ramp: { on: true, step: 30, every: 1, target: 120 } }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: [number, number][] = [];
+      inst.onTempoChange((t) => heard.push([t, ctx.currentTime]));
+      inst.start(0);
+      for (let i = 0; i < 400; i++) {
+        run(0.025);
+        await vi.advanceTimersByTimeAsync(25);
+      }
+      expect(heard.map((h) => h[0])).toEqual([90, 120]);
+      // Announced when the sam sounds (cycle 1 at 4 s, cycle 2 at 4 + 8/3 s), not before.
+      expect(heard[0]![1]).toBeGreaterThanOrEqual(4 - 0.03);
+      expect(heard[0]![1]).toBeLessThan(4.1);
+      expect(inst.tempo).toBe(120);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores its own ramp step coming back through the settings, even late', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const ramp = { on: true, step: 30, every: 1, target: 150 };
+    const { inst, run } = await setup({ tempo: 60, variation: 0, ramp }, four);
+    vi.useFakeTimers();
+    try {
+      let config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ramp };
+      const after: number[] = [];
+      inst.onTempoChange((tempo) => {
+        config = { ...config, tempo };
+        inst.setConfig(config);
+        after.push(inst.tempo);
+      });
+      inst.start(0);
+      // Run the audio far ahead of the timers (a hidden page's long lookahead): the sequencer
+      // reaches 150 before the step to 90 is announced. The echo of 90 must not pull it back.
+      run(9);
+      expect(inst.tempo).toBe(150);
+      await vi.advanceTimersByTimeAsync(20_000);
+      // Each step (90, 120, 150) came back through the settings after the sequencer reached
+      // 150, and none of them pulled it back.
+      expect(after).toEqual([150, 150, 150]);
+      expect(inst.tempo).toBe(150);
+      expect(config.tempo).toBe(150);
+      // A tempo the player picks afterwards still applies.
+      inst.setConfig({ ...config, tempo: 90 });
+      expect(inst.tempo).toBe(90);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('re-renders only the Ge when the bayan glide changes, and asks for the right bend', async () => {
+    const asked: StrokeRenderParams[] = [];
+    const inline = inlineStrokeRenderer();
+    const renderer: StrokeRenderer = {
+      render: (jobs) => {
+        asked.push(...jobs);
+        return inline.render(jobs);
+      },
+      dispose: () => inline.dispose(),
+    };
+    const { inst } = await setup({ bayanGlide: 0 }, undefined, renderer);
+    expect(asked.filter((j) => j.stroke === 'ge').every((j) => j.bend === 0)).toBe(true);
+    asked.length = 0;
+    vi.useFakeTimers();
+    try {
+      inst.setConfig({ ...DEFAULT_TABLA, bayanGlide: 50 });
+      await vi.advanceTimersByTimeAsync(400);
+      expect(asked.map((j) => j.stroke)).toEqual(Array(STROKE_VARIANTS).fill('ge'));
+      // Variant 0 glides exactly as set; the others spread around it.
+      expect(asked.map((j) => j.bend)).toEqual(GE_BEND_SPREAD.map((k) => bayanBendCents(50) * k));
+      expect(asked[0]!.bend).toBe(100);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('stops scheduling on stop and lets the drums ring out briefly', async () => {
     const { ctx, inst, run, ticker } = await setup({ tempo: 120 });
     inst.start(0);
@@ -220,7 +428,7 @@ describe('TablaInstrument', () => {
     expect(deadline).toBeLessThan(1);
     const stopAt = ctx.currentTime;
     inst.stop(stopAt);
-    const fade = (tin.connections[0] as FakeGain).gain.events.filter((e) => e.type === 'target').at(-1)!;
+    const fade = voiceGain(tin).gain.events.filter((e) => e.type === 'target').at(-1)!;
     expect(fade.time).toBeCloseTo(stopAt, 9);
     expect(stopAt + fade.extra! * 8).toBeLessThanOrEqual(tin.stoppedAt! + 1e-9);
     expect(tin.stoppedAt!).toBeLessThanOrEqual(deadline + 1e-9);
@@ -281,7 +489,7 @@ describe('TablaInstrument', () => {
     expect(ge.playbackRate.value).toBeCloseTo(2 ** (-6 / 12), 6);
     const stopAt = ctx.currentTime;
     inst.stop(stopAt);
-    const fade = (ge.connections[0] as FakeGain).gain.events.filter((e) => e.type === 'target').at(-1);
+    const fade = voiceGain(ge).gain.events.filter((e) => e.type === 'target').at(-1);
     // The stop fades it (it would have been skipped as already over), within its new length.
     expect(fade?.time).toBeCloseTo(stopAt, 9);
     expect(fade!.extra!).toBeGreaterThan(0);
@@ -303,7 +511,7 @@ describe('TablaInstrument', () => {
     const stopAt = ctx.currentTime;
     expect(stopAt).toBeGreaterThan(instantEnd);
     inst.stop(stopAt);
-    const fade = (ge.connections[0] as FakeGain).gain.events.filter((e) => e.type === 'target').at(-1);
+    const fade = voiceGain(ge).gain.events.filter((e) => e.type === 'target').at(-1);
     expect(fade?.time).toBeCloseTo(stopAt, 9);
   });
 
@@ -323,7 +531,7 @@ describe('TablaInstrument', () => {
     run(0.02);
     const stopAt = ctx.currentTime;
     inst.stop(stopAt);
-    const fade = (ge.connections[0] as FakeGain).gain.events.filter((e) => e.type === 'target').at(-1);
+    const fade = voiceGain(ge).gain.events.filter((e) => e.type === 'target').at(-1);
     expect(fade?.time).toBeCloseTo(stopAt, 9);
   });
 

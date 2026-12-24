@@ -790,6 +790,11 @@ code {
   min-width: 0;
 }
 
+.pitch__tuning {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
 /* ---------- Tanpura strings ---------- */
 
 .strings {
@@ -1137,6 +1142,25 @@ code {
   color: var(--muted);
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
+}
+
+.tempo__tap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.tempo__tap-btn {
+  /* A big target: it is tapped in rhythm, often without looking. */
+  min-width: 132px;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tempo__tap .note {
+  margin: 0;
 }
 
 .chips {

@@ -2,7 +2,7 @@ import { PEDAL_ACTIONS, type PedalMapping } from '../app/shortcuts';
 import { thekaById } from '../music/tabla/catalog';
 import { DEFAULT_TABLA, sanitizeTabla, type TablaConfig } from '../music/tabla/config';
 import { DEFAULT_TANPURA, sanitizeTanpura, type TanpuraConfig } from '../music/tanpura/config';
-import { FINE_TUNE_LIMIT_CENTS, clampTonic } from '../music/tuning/pitch';
+import { DEFAULT_REFERENCE_A4, FINE_TUNE_LIMIT_CENTS, TEMPERAMENTS, clampReferenceA4, clampTonic, type Tuning } from '../music/tuning/pitch';
 import { clamp } from '../utils/math';
 
 /**
@@ -22,12 +22,8 @@ export interface MixSettings {
   muted: boolean;
 }
 
-export interface PitchSettings {
-  /** MIDI note of Sa, C3 (48) to F#4 (66). */
-  tonic: number;
-  /** Fine tuning in cents, ±50. */
-  cents: number;
-}
+/** Sa (A2–B4), fine tuning, concert pitch and temperament: see `Tuning`. */
+export type PitchSettings = Tuning;
 
 export interface AppSettings {
   version: number;
@@ -39,6 +35,8 @@ export interface AppSettings {
   display: {
     layout: LayoutPreference;
     motion: MotionPreference;
+    /** Keep the screen on while anything is playing (where the browser allows it). */
+    keepAwake: boolean;
   };
   audio: {
     /** Trades latency for robustness; "playback" survives busy phones best. */
@@ -60,10 +58,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   version: SETTINGS_VERSION,
   master: { volume: 80, muted: false },
   // C#3 (138.6 Hz): a common tonic for male voices. Female voices usually sit around G#3–A#3.
-  pitch: { tonic: 49, cents: 0 },
+  pitch: { tonic: 49, cents: 0, referenceA4: DEFAULT_REFERENCE_A4, temperament: 'just' },
   tanpura: { ...DEFAULT_TANPURA, mix: { volume: 75, muted: false } },
   tabla: { ...DEFAULT_TABLA, mix: { volume: 85, muted: false } },
-  display: { layout: 'auto', motion: 'system' },
+  display: { layout: 'auto', motion: 'system', keepAwake: true },
   audio: { latency: 'playback', pauseWhenHidden: false },
   pedal: { on: false, left: 'play-pause', right: 'toggle-tabla' },
   practice: { goalMinutes: 0 },
@@ -111,18 +109,22 @@ export function sanitizeSettings(input: unknown, knownTheka: (id: string) => boo
   const d = DEFAULT_SETTINGS;
   const display = section(o.display);
   const audio = section(o.audio);
+  const pitch = section(o.pitch);
   return {
     version: SETTINGS_VERSION,
     master: readMix(o.master, d.master),
     pitch: {
-      tonic: clampTonic(typeof section(o.pitch).tonic === 'number' ? (section(o.pitch).tonic as number) : d.pitch.tonic),
-      cents: Math.round(readNumber(section(o.pitch).cents, d.pitch.cents, -FINE_TUNE_LIMIT_CENTS, FINE_TUNE_LIMIT_CENTS)),
+      tonic: clampTonic(typeof pitch.tonic === 'number' ? pitch.tonic : d.pitch.tonic),
+      cents: Math.round(readNumber(pitch.cents, d.pitch.cents, -FINE_TUNE_LIMIT_CENTS, FINE_TUNE_LIMIT_CENTS)),
+      referenceA4: typeof pitch.referenceA4 === 'number' ? clampReferenceA4(pitch.referenceA4) : d.pitch.referenceA4,
+      temperament: readEnum(pitch.temperament, TEMPERAMENTS, d.pitch.temperament),
     },
     tanpura: { ...sanitizeTanpura(o.tanpura), mix: readMix(section(o.tanpura).mix, d.tanpura.mix) },
     tabla: { ...sanitizeTabla(o.tabla, knownTheka), mix: readMix(section(o.tabla).mix, d.tabla.mix) },
     display: {
       layout: readEnum(display.layout, ['auto', 'compact', 'studio'] as const, d.display.layout),
       motion: readEnum(display.motion, ['system', 'reduce', 'full'] as const, d.display.motion),
+      keepAwake: readBool(display.keepAwake, d.display.keepAwake),
     },
     audio: {
       latency: readEnum(audio.latency, ['interactive', 'balanced', 'playback'] as const, d.audio.latency),

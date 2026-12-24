@@ -5,6 +5,7 @@ import { runSliced } from '../../src/audio/render/OfflineRenderer';
 import { inlineStringRenderer, type StringRenderer } from '../../src/instruments/tanpura/renderer';
 import { renderTanpuraString, tanpuraStringSteps } from '../../src/instruments/tanpura/synth';
 import { DEFAULT_TANPURA, type TanpuraConfig } from '../../src/music/tanpura/config';
+import { midiToHz } from '../../src/music/tuning/pitch';
 import { FakeAudioContext, type FakeBufferSource, type FakeGain } from '../fakes/fakeAudioContext';
 import { ManualTicker } from '../fakes/manualTicker';
 
@@ -84,6 +85,40 @@ describe('renderTanpuraString', () => {
     expect(power(hz)).toBeGreaterThan(power(hz * 1.5) * 100);
     expect(power(hz * 2)).toBeGreaterThan(power(hz * 1.5) * 100);
   });
+
+  it('starts a few cents sharp and settles to pitch', () => {
+    const sr = 16000;
+    const hz = 200;
+    const x = renderTanpuraString({ hz, sampleRate: sr, duration: 2, jawari: 0.6, seed: 4 });
+    // Frequency with the most energy near the 3rd harmonic, in 0.25-cent steps.
+    const peak = (t: number) => {
+      const start = Math.floor(t * sr);
+      const n = Math.floor(0.12 * sr);
+      let best = 0;
+      let bestC = 0;
+      for (let c = -40; c <= 40; c += 0.25) {
+        const f = 3 * hz * 2 ** (c / 1200);
+        let re = 0;
+        let im = 0;
+        for (let j = 0; j < n; j++) {
+          const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * j) / n);
+          re += w * x[start + j]! * Math.cos((2 * Math.PI * f * j) / sr);
+          im += w * x[start + j]! * Math.sin((2 * Math.PI * f * j) / sr);
+        }
+        const p = re * re + im * im;
+        if (p > best) {
+          best = p;
+          bestC = c;
+        }
+      }
+      return bestC;
+    };
+    const early = peak(0.01);
+    const settled = peak(1.2);
+    expect(Math.abs(settled)).toBeLessThan(1);
+    expect(early - settled).toBeGreaterThan(1.5);
+    expect(early - settled).toBeLessThan(10);
+  });
 });
 
 describe('TanpuraInstrument', () => {
@@ -132,6 +167,35 @@ describe('TanpuraInstrument', () => {
       expect(src.playbackRate.value).toBeLessThan(1.002);
       expect(inst.recentPlucks()[0]).toMatchObject({ string: 0 });
     }
+  });
+
+  it('keeps every string playable after many retunings fill the cache', async () => {
+    const hz = (m: number) => midiToHz(m);
+    const { inst, run, ctx } = await setup({ firstString: 'pa', speed: 60 }, hz(48));
+    vi.useFakeTimers();
+    try {
+      const settle = () => vi.advanceTimersByTimeAsync(400);
+      // Six pitches fill the cache (four strings each), then back to the first, then the first
+      // string changes temperament and back: the bank must still hold all four strings.
+      for (let m = 49; m <= 53; m++) {
+        inst.setPitch(hz(m), 'just');
+        await settle();
+      }
+      inst.setPitch(hz(48), 'just');
+      await settle();
+      inst.setPitch(hz(48), 'equal');
+      await settle();
+      inst.setPitch(hz(48), 'just');
+      await settle();
+    } finally {
+      vi.useRealTimers();
+    }
+    inst.start(0);
+    run(4.5);
+    const plucked = new Set(inst.recentPlucks().map((p) => p.string));
+    expect(plucked).toEqual(new Set([0, 1, 2, 3]));
+    // Every pluck made a sound: none was skipped for a missing buffer.
+    expect(ctx.sources.length).toBe(inst.recentPlucks().length);
   });
 
   it('leaves the first string silent when it is off', async () => {

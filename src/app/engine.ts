@@ -8,8 +8,8 @@ import { TanpuraInstrument } from '../instruments/tanpura/TanpuraInstrument';
 import { workerStringRenderer } from '../instruments/tanpura/renderer';
 import { DEFAULT_THEKA_ID, thekaById } from '../music/tabla/catalog';
 import { tablaPitch } from '../music/tabla/config';
-import { tonicHz } from '../music/tuning/pitch';
-import { findTheka, settings } from '../state/store';
+import { saHz } from '../music/tuning/pitch';
+import { findTheka, settings, updateSettings } from '../state/store';
 
 const clocks = new Set<LookaheadClock>();
 
@@ -32,6 +32,8 @@ engine.register(tanpura, settings.peek().tanpura.mix);
 
 export const tabla = new TablaInstrument(workerStrokeRenderer(), makeClock);
 engine.register(tabla, settings.peek().tabla.mix);
+// A tempo ramp steps the tempo at sam: show it, and keep it, as if the player had set it.
+tabla.onTempoChange((tempo) => updateSettings((s) => ({ ...s, tabla: { ...s.tabla, tempo } })));
 
 /** Engine state for the UI: status, what is playing, what was interrupted. */
 export const engineState = signal<EngineSnapshot>(engine.snapshot());
@@ -40,8 +42,8 @@ engine.subscribe((s) => (engineState.value = s));
 effect(() => engine.setMaster(settings.value.master));
 effect(() => engine.manager.setLatencyHint(settings.value.audio.latency));
 effect(() => {
-  const { tonic, cents } = settings.value.pitch;
-  tanpura.setPitch(tonicHz(tonic, cents));
+  const { pitch } = settings.value;
+  tanpura.setPitch(saHz(pitch), pitch.temperament);
 });
 effect(() => {
   const { mix, ...config } = settings.value.tanpura;
@@ -50,7 +52,7 @@ effect(() => {
 });
 effect(() => {
   const { pitch, tabla: t } = settings.value;
-  const { dayanHz, bayanHz } = tablaPitch(pitch.tonic, pitch.cents, t.teep, t.bayanTune);
+  const { dayanHz, bayanHz } = tablaPitch(pitch, t.teep, t.bayanTune);
   tabla.setPitch(dayanHz, bayanHz);
 });
 effect(() => {

@@ -1,6 +1,7 @@
-import { tonicHz } from '../tuning/pitch';
+import { saHz, type Tuning } from '../tuning/pitch';
+import { swaraRatio } from '../tuning/intervals';
 import { DEFAULT_THEKA_ID } from './catalog';
-import { DEFAULT_LAYA_THRESHOLDS, clampTempo, sanitizeLayaThresholds, type LayaThresholds } from './tempo';
+import { COUNT_IN_CHOICES, DEFAULT_LAYA_THRESHOLDS, DEFAULT_RAMP, clampTempo, sanitizeLayaThresholds, sanitizeRamp, type LayaThresholds, type RampSettings } from './tempo';
 
 /** Everything that shapes the tabla's playing (instrument volume and mute live in the mixer). */
 export interface TablaConfig {
@@ -14,7 +15,9 @@ export interface TablaConfig {
   bayan: number;
   /** Bayan tuning relative to its default, in semitones (−7 to +7). */
   bayanTune: number;
-  /** Teep: the tabla an octave higher, for low tonics (C3–F#3). */
+  /** How far the bayan's "Ge" glides up as the hand presses the head, 0 (none) to 100. */
+  bayanGlide: number;
+  /** Teep: the tabla an octave higher, for low tonics (up to F#3; always on below C3). */
   teep: boolean;
   /** Natural variation in level, timing and pitch, 0 (machine-exact) to 100. */
   variation: number;
@@ -22,6 +25,10 @@ export interface TablaConfig {
   layaThresholds: LayaThresholds;
   /** Show the bols of each matra under the beat display. */
   showBols: boolean;
+  /** Gradual tempo change while playing (riyaz). */
+  ramp: RampSettings;
+  /** Matras counted in (light dayan strokes) before sam when the tabla starts; 0 for none. */
+  countIn: number;
 }
 
 export const DEFAULT_TABLA: TablaConfig = {
@@ -30,16 +37,28 @@ export const DEFAULT_TABLA: TablaConfig = {
   dayan: 85,
   bayan: 80,
   bayanTune: 0,
+  bayanGlide: 30,
   teep: true,
   variation: 40,
   layaThresholds: [...DEFAULT_LAYA_THRESHOLDS],
   showBols: true,
+  ramp: { ...DEFAULT_RAMP },
+  countIn: 0,
 };
 
 export const BAYAN_TUNE_LIMIT = 7;
+/** The "Ge" glide at full setting, in cents: a whole tone, a typical wrist press. */
+export const BAYAN_GLIDE_MAX_CENTS = 200;
+
+/** Cents the "Ge" glides up for a glide setting of 0–100. */
+export function bayanBendCents(glide: number): number {
+  return (Math.min(100, Math.max(0, glide)) / 100) * BAYAN_GLIDE_MAX_CENTS;
+}
 
 /** Teep is offered for tonics up to F#3, as on the reference device; above it, it is ignored. */
 export const TEEP_MAX_MIDI = 54;
+/** Below C3 a dayan can't be tuned to Sa itself, so it always plays an octave up. */
+export const TEEP_FORCED_BELOW_MIDI = 48;
 
 function num(v: unknown, fallback: number, min: number, max: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
@@ -58,10 +77,13 @@ export function sanitizeTabla(input: unknown, knownTheka: (id: string) => boolea
     dayan: num(o.dayan, d.dayan, 0, 100),
     bayan: num(o.bayan, d.bayan, 0, 100),
     bayanTune: Math.round(num(o.bayanTune, d.bayanTune, -BAYAN_TUNE_LIMIT, BAYAN_TUNE_LIMIT)),
+    bayanGlide: Math.round(num(o.bayanGlide, d.bayanGlide, 0, 100)),
     teep: typeof o.teep === 'boolean' ? o.teep : d.teep,
     variation: num(o.variation, d.variation, 0, 100),
     layaThresholds: sanitizeLayaThresholds(o.layaThresholds),
     showBols: typeof o.showBols === 'boolean' ? o.showBols : d.showBols,
+    ramp: sanitizeRamp(o.ramp),
+    countIn: COUNT_IN_CHOICES.includes(o.countIn as number) ? (o.countIn as number) : d.countIn,
   };
 }
 
@@ -69,15 +91,21 @@ export function teepAvailable(tonicMidi: number): boolean {
   return tonicMidi <= TEEP_MAX_MIDI;
 }
 
+/** Whether the dayan plays an octave up for this tonic and teep setting. */
+export function teepActive(tonicMidi: number, teep: boolean): boolean {
+  return tonicMidi < TEEP_FORCED_BELOW_MIDI || (teep && teepAvailable(tonicMidi));
+}
+
 /**
- * The drums' pitches for a tonic. The dayan is tuned to Sa: at the tonic itself, or an octave up
- * with teep (offered for low tonics, where the tabla would otherwise sound very deep). The bayan
- * is tuned near the dayan's Pa, folded into the bass register (70–140 Hz), then by `bayanTune`.
+ * The drums' pitches for a tuning. The dayan is tuned to Sa: at the tonic itself, or an octave up
+ * with teep (offered for low tonics, where the tabla would otherwise sound very deep, and always
+ * used below C3). The bayan is tuned near the dayan's Pa, folded into the bass register
+ * (70–140 Hz), then by `bayanTune`.
  */
-export function tablaPitch(tonicMidi: number, cents: number, teep: boolean, bayanTune: number): { dayanHz: number; bayanHz: number } {
-  const sa = tonicHz(tonicMidi, cents);
-  const dayanHz = teep && teepAvailable(tonicMidi) ? sa * 2 : sa;
-  let bayanHz = dayanHz * 1.5;
+export function tablaPitch(tuning: Tuning, teep: boolean, bayanTune: number): { dayanHz: number; bayanHz: number } {
+  const sa = saHz(tuning);
+  const dayanHz = teepActive(tuning.tonic, teep) ? sa * 2 : sa;
+  let bayanHz = dayanHz * swaraRatio('P', tuning.temperament);
   while (bayanHz >= 140) bayanHz /= 2;
   while (bayanHz < 70) bayanHz *= 2;
   return { dayanHz, bayanHz: bayanHz * 2 ** (bayanTune / 12) };
