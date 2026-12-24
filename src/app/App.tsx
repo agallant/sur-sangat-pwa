@@ -2,15 +2,18 @@ import { useSignal } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { StudioScreen } from '../screens/StudioScreen';
+import { SharedScreen } from '../screens/SharedScreen';
 import { ThekasScreen } from '../screens/ThekasScreen';
+import { isShareHash } from '../state/share';
 import { settings } from '../state/store';
 import { installShortcuts, shortcutAnnouncement } from './keyboard';
 import './wake';
 
-type Screen = 'studio' | 'settings' | 'thekas';
+type Screen = 'studio' | 'settings' | 'thekas' | 'shared';
 
 function screenFromHash(): Screen {
   const h = window.location.hash;
+  if (isShareHash(h)) return 'shared';
   return h === '#settings' ? 'settings' : h === '#thekas' ? 'thekas' : 'studio';
 }
 
@@ -36,7 +39,16 @@ export function App() {
     root.dataset.motion = motion;
   }, [layout, motion]);
 
-  const view = screen.value === 'settings' ? <SettingsScreen /> : screen.value === 'thekas' ? <ThekasScreen /> : <StudioScreen />;
+  const view =
+    screen.value === 'settings' ? (
+      <SettingsScreen />
+    ) : screen.value === 'thekas' ? (
+      <ThekasScreen />
+    ) : screen.value === 'shared' ? (
+      <SharedScreen hash={window.location.hash} />
+    ) : (
+      <StudioScreen />
+    );
   return (
     <>
       {view}

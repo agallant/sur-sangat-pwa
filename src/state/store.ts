@@ -176,6 +176,41 @@ export function recallPreset(id: string): boolean {
   return true;
 }
 
+// ---------- Shared links ----------
+
+export type ImportResult = { ok: true; id: string; existing: boolean } | { ok: false; reason: string };
+
+/** A theka of yours with the same bols and vibhags, if there is one. */
+export function sameUserTheka(theka: Pick<UserTheka, 'notation' | 'markers'>): UserTheka | undefined {
+  const notation = normalizeNotation(theka.notation);
+  return library.value.thekas.find((t) => t.notation === notation && t.markers.join(' ') === theka.markers.join(' '));
+}
+
+/** Adds a shared theka to your thekas, or finds the copy you already have. */
+export function importSharedTheka(theka: UserTheka): ImportResult {
+  const same = sameUserTheka(theka);
+  if (same) return { ok: true, id: same.id, existing: true };
+  const id = saveUserTheka({ name: theka.name, taal: theka.taal, notation: theka.notation, markers: theka.markers, defaultTempo: theka.defaultTempo });
+  return id ? { ok: true, id, existing: false } : { ok: false, reason: `You already have ${MAX_USER_THEKAS} thekas, the most there is room for. Delete one first.` };
+}
+
+/** Adds a shared preset (and the theka it plays, if it brings one). */
+export function importSharedPreset(preset: Preset, theka: UserTheka | null): ImportResult {
+  if (library.value.presets.length >= MAX_PRESETS) {
+    return { ok: false, reason: `You already have ${MAX_PRESETS} presets, the most there is room for. Delete one first.` };
+  }
+  let session = preset.session;
+  if (theka) {
+    const added = importSharedTheka(theka);
+    if (!added.ok) return added;
+    session = { ...session, tabla: { ...session.tabla, thekaId: added.id } };
+  }
+  const lib = library.value;
+  const entry: Preset = { id: newId('p-'), name: cleanName(preset.name, 'Shared preset'), session, updatedAt: Date.now() };
+  setLibrary({ ...lib, presets: [...lib.presets, entry] });
+  return { ok: true, id: entry.id, existing: false };
+}
+
 /** Replaces the whole library (restoring a backup). */
 export function replaceLibrary(next: Library): void {
   setLibrary(next);

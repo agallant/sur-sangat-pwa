@@ -6,6 +6,8 @@ import { NotationError, parseTheka, type ParsedTheka } from '../music/tabla/nota
 import { TEMPO_MAX, TEMPO_MIN, clampTempo } from '../music/tabla/tempo';
 import { MAX_NAME_LENGTH, MAX_USER_THEKAS, normalizeNotation, userThekaProblem, withSuffix, type UserTheka } from '../state/library';
 import { deleteUserTheka, findTheka, library, saveUserTheka, settings, updateSettings } from '../state/store';
+import { shareTheka } from '../state/share';
+import { SharePanel } from '../components/share/SharePanel';
 
 interface Draft {
   id?: string;
@@ -155,6 +157,7 @@ function toDraft(t: UserTheka): Draft {
 export function ThekasScreen() {
   const editing = useSignal<Draft | null>(null);
   const message = useSignal('');
+  const sharing = useSignal<string | null>(null);
   const own = library.value.thekas;
   const current = findTheka(settings.value.tabla.thekaId);
   const full = own.length >= MAX_USER_THEKAS;
@@ -239,6 +242,14 @@ export function ThekasScreen() {
                       </button>
                       <button
                         type="button"
+                        class="btn"
+                        aria-expanded={sharing.value === t.id}
+                        onClick={() => (sharing.value = sharing.value === t.id ? null : t.id)}
+                      >
+                        Share
+                      </button>
+                      <button
+                        type="button"
                         class="btn btn--danger"
                         onClick={() => {
                           if (window.confirm(`Delete the theka "${t.name}"? Presets that use it will play Teen 1 instead.`)) {
@@ -250,6 +261,7 @@ export function ThekasScreen() {
                         Delete
                       </button>
                     </div>
+                    {sharing.value === t.id && <SharePanel title={t.name} hash={shareTheka(t)} onClose={() => (sharing.value = null)} />}
                   </li>
                 ))}
               </ul>

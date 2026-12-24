@@ -22,7 +22,8 @@ what's next is tracked here, honestly:
 | Keeps the screen on while playing (Screen Wake Lock: Safari on iOS 16.4+, home-screen app on iOS 18.4+), on by default | ✅ Working |
 | Fuller synthesized strokes (bayan glide, tanpura jawari) | Planned |
 | Practice tools: gradual tempo increase, tap tempo, count-in, timer and log, foot pedal | Planned |
-| Lehra loops, Carnatic talas, richer theka editing, sharing by link | Planned |
+| Share your thekas and presets by link or QR code: everything travels in the link, nothing is uploaded, and the person opening it is asked before anything is added | ✅ Working |
+| Lehra loops, Carnatic talas, richer theka editing | Planned |
 
 ## Install it on your phone or tablet
 

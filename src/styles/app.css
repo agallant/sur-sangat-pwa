@@ -1232,3 +1232,49 @@ kbd {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   text-align: center;
 }
+
+/* ---------- Sharing ---------- */
+
+.share {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+  border-radius: 12px;
+}
+
+.share__title {
+  margin: 0;
+  font-weight: 700;
+}
+
+.share__qr {
+  width: min(240px, 70vw);
+  height: auto;
+  justify-self: center;
+  border-radius: 8px;
+}
+
+.share__link {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 0.6rem;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.2));
+  border-radius: 8px;
+}
+
+.share__notation {
+  margin: 0;
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+
+.share__qr--loading {
+  aspect-ratio: 1;
+  background: rgba(255, 255, 255, 0.06);
+}

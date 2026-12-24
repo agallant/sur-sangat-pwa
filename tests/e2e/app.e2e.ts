@@ -1,6 +1,6 @@
 import type { Browser, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { appUrl, launch, openApp } from './browser';
+import { appUrl, horizontalOverflow, launch, openApp, smallTapTargets } from './browser';
 
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
@@ -188,6 +188,45 @@ describe('tuning and screen', () => {
     await page.waitForTimeout(300);
     expect(await locks()).toBe(0);
     await page.getByRole('button', { name: 'Stop tanpura' }).click();
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+});
+
+describe('sharing', () => {
+  const shared = { v: 1, t: { n: 'Friend’s Keherwa', tl: 'Keherwa', no: 'Dha^ Ge Na Ti | Na Ka Dhi Na', m: ['X', '0'], bpm: 150 } };
+  const hash = '#share=' + Buffer.from(JSON.stringify(shared)).toString('base64url');
+
+  it('asks before adding a shared theka, then plays it and shares it on with a link and QR code', async () => {
+    const { page, errors } = await openApp(browser, PHONE, hash);
+    await page.getByRole('heading', { name: 'A shared theka: Friend’s Keherwa' }).waitFor();
+    await page.getByText('8 matras (4+4)').waitFor();
+    // Nothing is added until asked.
+    await page.getByRole('button', { name: 'Add to my thekas' }).click();
+    await page.getByText('Added “Friend’s Keherwa” to your thekas.').waitFor();
+    await page.getByRole('button', { name: 'Play it in the studio' }).click();
+    await expect.poll(() => page.locator('#theka-select option:checked').textContent()).toContain('Friend’s Keherwa');
+    await expect.poll(() => page.locator('.tempo__number').first().textContent()).toBe('150');
+
+    await page.evaluate(() => (location.hash = '#thekas'));
+    await page.getByRole('button', { name: 'Share', exact: true }).click();
+    const link = await page.getByLabel('Link', { exact: true }).inputValue();
+    expect(link.startsWith(appUrl() + '#share=')).toBe(true);
+    await page.getByRole('img', { name: /QR code for the link/ }).waitFor();
+    expect(await horizontalOverflow(page)).toBe(0);
+    expect(await smallTapTargets(page)).toEqual([]);
+
+    // The link it makes opens on another device and finds the copy already there on this one.
+    await page.goto(link);
+    await page.getByText('You already have this theka, as “Friend’s Keherwa”.').waitFor();
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
+  it('explains a damaged link instead of failing', async () => {
+    const { page, errors } = await openApp(browser, PHONE, '#share=broken');
+    await page.getByRole('heading', { name: 'This link can’t be used' }).waitFor();
+    await page.getByText(/damaged or incomplete/).waitFor();
     expect(errors).toEqual([]);
     await page.context().close();
   });
