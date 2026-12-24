@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Theka } from '../../music/tabla/catalog';
+import { angaName, kriyaLabel, kriyas, parseAngas, type Anga, type Kriya } from '../../music/tabla/carnatic';
 import type { ParsedTheka } from '../../music/tabla/notation';
 import type { BeatEvent } from '../../music/tabla/sequencer';
 import { LAYA_PULSES, type Laya } from '../../music/tabla/tempo';
@@ -119,6 +120,10 @@ export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing,
   }, [playing, parsed, pulses, reduceMotion]);
 
   cells.current.length = parsed.matras.length;
+  // A Carnatic tala: its angas name the sections, and each akshara shows its hand gesture.
+  const angas: Anga[] | null = theka.angas ? parseAngas(theka.angas) : null;
+  const gestures: Kriya[] | null = angas ? kriyas(angas) : null;
+  const beatWord = angas ? 'aksharas' : 'matras';
   let index = 0;
   return (
     <div class="beats">
@@ -128,13 +133,17 @@ export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing,
           —
         </span>
       </div>
-      <ol class="beats__vibhags" aria-label={`${theka.taal}: ${parsed.matras.length} matras in ${parsed.vibhags.map((v) => v.matras.length).join(' + ')}`}>
+      <ol class="beats__vibhags" aria-label={`${theka.taal}: ${parsed.matras.length} ${beatWord} in ${parsed.vibhags.map((v) => v.matras.length).join(' + ')}`}>
         {parsed.vibhags.map((v, vi) => (
           <li key={vi} class={`vibhag vibhag--${v.marker === '0' ? 'khali' : vi === 0 ? 'sam' : 'tali'}`}>
-            <span class="vibhag__marker" title={markerLabel(v.marker, vi === 0)}>
-              <span aria-hidden="true">{vi === 0 && v.marker === 'X' ? 'X' : v.marker}</span>
-              <span class="visually-hidden">{markerLabel(v.marker, vi === 0)}</span>
-            </span>
+            {angas ? (
+              <span class="vibhag__marker vibhag__marker--anga">{(vi === 0 ? 'Sam · ' : '') + angaName(angas[vi]!)}</span>
+            ) : (
+              <span class="vibhag__marker" title={markerLabel(v.marker, vi === 0)}>
+                <span aria-hidden="true">{vi === 0 && v.marker === 'X' ? 'X' : v.marker}</span>
+                <span class="visually-hidden">{markerLabel(v.marker, vi === 0)}</span>
+              </span>
+            )}
             <ol class="vibhag__matras">
               {v.matras.map((m) => {
                 const i = index++;
@@ -147,6 +156,12 @@ export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing,
                     }}
                   >
                     <span class="matra__num">{i + 1}</span>
+                    {gestures?.[i] && (
+                      <span class="matra__kriya">
+                        <span aria-hidden="true">{kriyaLabel(gestures[i]).short}</span>
+                        <span class="visually-hidden">{kriyaLabel(gestures[i]).spoken}</span>
+                      </span>
+                    )}
                     {showBols && <span class="matra__bols">{matraText(m.bols.map((b) => b.bol ?? 'S'))}</span>}
                   </li>
                 );

@@ -192,3 +192,29 @@ describe('tuning and screen', () => {
     await page.context().close();
   });
 });
+
+describe('Carnatic talas', () => {
+  it('plays Adi tala on the mridangam and shows its angas and hand gestures', async () => {
+    const { page, errors } = await openApp(browser, PHONE);
+    await page.locator('#theka-select').selectOption({ value: 'c01' });
+    await expect.poll(() => page.locator('.theka-info').first().textContent()).toContain('8 aksharas (4+2+2) · mridangam');
+    await expect.poll(() => page.locator('.vibhag__marker--anga').allTextContents()).toEqual(['Sam · Laghu (4)', 'Drutam', 'Drutam']);
+    expect(await page.locator('.matra__kriya .visually-hidden').allTextContents()).toEqual([
+      'clap',
+      'little finger',
+      'ring finger',
+      'middle finger',
+      'clap',
+      'wave',
+      'clap',
+      'wave',
+    ]);
+    await page.getByRole('button', { name: 'Play tabla' }).click();
+    await page.getByRole('button', { name: 'Stop tabla' }).waitFor({ timeout: 20_000 });
+    expect(await outputLevel(page)).toBeGreaterThan(-40);
+    await page.getByRole('button', { name: 'Stop tabla' }).click();
+    await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/carnatic.png` : undefined });
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+});

@@ -955,6 +955,18 @@ code {
   font-variant-numeric: tabular-nums;
 }
 
+.matra__kriya {
+  font-size: 0.8rem;
+  color: var(--gold);
+  line-height: 1.2;
+}
+
+.vibhag__marker--anga {
+  font-family: inherit;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
 .matra__bols {
   font-size: 0.8rem;
   font-weight: 600;

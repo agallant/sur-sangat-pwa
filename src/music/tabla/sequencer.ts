@@ -178,7 +178,7 @@ export class TaalSequencer {
       const notated = m.bols[this.sub]!;
       if (notated.bol !== null) {
         const names = m.bols.map((b) => b.bol);
-        const { dayan, bayan } = resolveStrokes(names, this.sub);
+        const { dayan, bayan } = resolveStrokes(names, this.sub, this.theka.tradition);
         strokes.push({
           time,
           matra: this.matra,

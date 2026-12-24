@@ -14,11 +14,37 @@
  * - `ka`  — "Ka/Ki/Ke/Kat": flat closed slap, no resonance.
  */
 
-export type DayanStroke = 'na' | 'tin' | 'tun' | 'te' | 'ra';
-export type BayanStroke = 'ge' | 'ka';
+/**
+ * Mridangam strokes (Carnatic talas), on the same two "drums": the right head (valanthalai) in
+ * place of the dayan and the left head (thoppi) in place of the bayan.
+ * - `nam`   — "Nam/Na/Mi": index finger on the rim while the ring finger rests on the black spot;
+ *             a bright, ringing tone at the tuned pitch.
+ * - `din`   — "Dhi/Dhin": open stroke across the black spot; the fundamental rings.
+ * - `chapu` — "Chapu": little finger flicks the edge; a high, long-ringing overtone.
+ * - `ki`    — "Tha/Ta/Ki": fingers stay on the head; short and closed.
+ * - `thom`  — "Thom": open palm on the left head; a dull, deep boom with no glide.
+ * - `tha`   — "Ka" on the left head: a closed slap.
+ */
+export type MridangamRightStroke = 'nam' | 'din' | 'chapu' | 'ki';
+export type MridangamLeftStroke = 'thom' | 'tha';
+
+export type DayanStroke = 'na' | 'tin' | 'tun' | 'te' | 'ra' | MridangamRightStroke;
+export type BayanStroke = 'ge' | 'ka' | MridangamLeftStroke;
+
+/** Hindustani thekas play on the tabla; Carnatic talas on the mridangam. */
+export type Tradition = 'hindustani' | 'carnatic';
 
 export const DAYAN_STROKES: readonly DayanStroke[] = ['na', 'tin', 'tun', 'te', 'ra'];
 export const BAYAN_STROKES: readonly BayanStroke[] = ['ge', 'ka'];
+export const MRIDANGAM_RIGHT_STROKES: readonly MridangamRightStroke[] = ['nam', 'din', 'chapu', 'ki'];
+export const MRIDANGAM_LEFT_STROKES: readonly MridangamLeftStroke[] = ['thom', 'tha'];
+
+/** The strokes each tradition's drum plays, right head then left. */
+export function strokesOf(tradition: Tradition): { dayan: readonly DayanStroke[]; bayan: readonly BayanStroke[] } {
+  return tradition === 'carnatic'
+    ? { dayan: MRIDANGAM_RIGHT_STROKES, bayan: MRIDANGAM_LEFT_STROKES }
+    : { dayan: DAYAN_STROKES, bayan: BAYAN_STROKES };
+}
 
 export interface StrokePair {
   dayan: DayanStroke | null;
@@ -52,18 +78,45 @@ const BOLS: Record<string, StrokePair> = {
   Ghe: { dayan: null, bayan: 'ge' },
 };
 
-const BY_LOWER = new Map(Object.keys(BOLS).map((k) => [k.toLowerCase(), k]));
+/**
+ * Mridangam syllables (sollukattu) and their strokes. These are the syllables of the basic
+ * lessons ("Tha Dhi Thom Nam") and of the jati counts ("Ta Ki Ta", "Ta Ka Dhi Mi",
+ * "Ta Dhi Ki Na Thom"); as with tabla bols, players differ in the details.
+ */
+const SOLLU: Record<string, StrokePair> = {
+  Tha: { dayan: 'ki', bayan: null },
+  Ta: { dayan: 'ki', bayan: null },
+  Ki: { dayan: 'ki', bayan: null },
+  Dhi: { dayan: 'din', bayan: null },
+  Dhin: { dayan: 'din', bayan: null },
+  Nam: { dayan: 'nam', bayan: null },
+  Na: { dayan: 'nam', bayan: null },
+  Mi: { dayan: 'nam', bayan: null },
+  Chapu: { dayan: 'chapu', bayan: null },
+  Thom: { dayan: null, bayan: 'thom' },
+  Ka: { dayan: null, bayan: 'tha' },
+  Dheem: { dayan: 'din', bayan: 'thom' },
+  Jham: { dayan: 'nam', bayan: 'thom' },
+};
+
+const TABLES: Record<Tradition, Record<string, StrokePair>> = { hindustani: BOLS, carnatic: SOLLU };
+const BY_LOWER: Record<Tradition, Map<string, string>> = {
+  hindustani: new Map(Object.keys(BOLS).map((k) => [k.toLowerCase(), k])),
+  carnatic: new Map(Object.keys(SOLLU).map((k) => [k.toLowerCase(), k])),
+};
 
 /** Every bol the notation understands, in canonical spelling. */
 export const KNOWN_BOLS: readonly string[] = Object.keys(BOLS);
+/** Every mridangam syllable the notation understands. */
+export const KNOWN_SOLLU: readonly string[] = Object.keys(SOLLU);
 
-export function isKnownBol(name: string): boolean {
-  return BY_LOWER.has(name.toLowerCase());
+export function isKnownBol(name: string, tradition: Tradition = 'hindustani'): boolean {
+  return BY_LOWER[tradition].has(name.toLowerCase());
 }
 
 /** Canonical spelling ("dhin" -> "Dhin"). Assumes `isKnownBol(name)`. */
-export function normalizeBol(name: string): string {
-  return BY_LOWER.get(name.toLowerCase()) ?? name;
+export function normalizeBol(name: string, tradition: Tradition = 'hindustani'): string {
+  return BY_LOWER[tradition].get(name.toLowerCase()) ?? name;
 }
 
 const CLOSED_BEFORE = new Set(['Ra', 'Ta', 'Ka', 'Ki', 'Te']);
@@ -74,11 +127,12 @@ const CLOSED_AFTER = new Set(['Ki', 'Ka', 'Ti', 'Ra', 'Te']);
  * of fast phrases: in "TiRaKiTa", "TiTa", "KiTa" and "KaTa", "Ti" and "Ta" are closed strokes,
  * not the open "Tin" and rim "Na" they are on their own.
  */
-export function resolveStrokes(bols: readonly (string | null)[], index: number): StrokePair {
+export function resolveStrokes(bols: readonly (string | null)[], index: number, tradition: Tradition = 'hindustani'): StrokePair {
   const bol = bols[index];
   if (bol === null || bol === undefined) return { dayan: null, bayan: null };
-  const base = BOLS[bol];
+  const base = TABLES[tradition][bol];
   if (!base) return { dayan: null, bayan: null };
+  if (tradition === 'carnatic') return base;
   const next = bols[index + 1] ?? null;
   const prev = index > 0 ? (bols[index - 1] ?? null) : null;
   if (bol === 'Ti' && next !== null && CLOSED_BEFORE.has(next)) return { dayan: 'te', bayan: null };

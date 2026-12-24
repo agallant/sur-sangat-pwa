@@ -51,7 +51,7 @@ describe('theka notation', () => {
   it('formats back to notation that parses to the same theka', () => {
     for (const t of THEKAS) {
       const text = formatTheka(t.parsed);
-      expect(parseTheka(text, t.markers)).toEqual(t.parsed);
+      expect(parseTheka(text, t.markers, t.tradition)).toEqual(t.parsed);
     }
   });
 });
@@ -130,8 +130,8 @@ describe('theka catalog', () => {
       ...Array.from({ length: 15 }, (_, i) => 60 + i),
     ];
     expect(numbers).toEqual(expected);
-    expect(THEKAS).toHaveLength(60);
-    expect(new Set(THEKAS.map((t) => t.id)).size).toBe(60);
+    expect(THEKA_SPECS).toHaveLength(60);
+    expect(new Set(THEKAS.map((t) => t.id)).size).toBe(THEKAS.length);
     expect(THEKA_GROUPS.flatMap((g) => g.ids)).toEqual(THEKAS.map((t) => t.id));
   });
 

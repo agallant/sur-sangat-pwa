@@ -461,6 +461,60 @@ describe('TablaInstrument', () => {
   });
 });
 
+describe('mridangam', () => {
+  /** A renderer that records which strokes it was asked for. */
+  function recording() {
+    const inner = inlineStrokeRenderer();
+    const asked: string[] = [];
+    const renderer: StrokeRenderer = {
+      render: (items) => {
+        asked.push(...items.map((i) => i.stroke));
+        return inner.render(items);
+      },
+      dispose: () => inner.dispose(),
+    };
+    return { renderer, asked };
+  }
+
+  it('renders only the mridangam strokes for a Carnatic tala, and plays them', async () => {
+    const { renderer, asked } = recording();
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 }, thekaById('c01')!.parsed, renderer);
+    expect(new Set(asked)).toEqual(new Set(['nam', 'din', 'chapu', 'ki', 'thom', 'tha']));
+    inst.start(0);
+    run(2.1);
+    // Adi: Tha Dhi Thom Nam on matras 0–3, one stroke each.
+    expect(ctx.sources.slice(0, 4).map((s) => s.startedAt)).toEqual([0, 0.5, 1, 1.5]);
+    const buses = ctx.sources.slice(0, 4).map(busOf);
+    expect(buses[2]).not.toBe(buses[0]); // Thom on the left head
+    expect(buses[1]).toBe(buses[0]);
+  });
+
+  it('prepares the mridangam when a Carnatic tala is chosen while the tabla plays', async () => {
+    const { renderer, asked } = recording();
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 }, thekaById('t60')!.parsed, renderer);
+    expect(asked).not.toContain('thom');
+    inst.start(0);
+    run(1);
+    inst.setTheka(thekaById('c01')!.parsed);
+    expect(asked).toContain('thom');
+    // Until the mridangam is ready the tabla keeps playing, with no silent beats.
+    run(0.5);
+    expect(inst.recentBeats().at(-1)!.theka.tradition).toBe('hindustani');
+    await vi.waitFor(() => expect(inst.recentBeats().length).toBeGreaterThan(0), { timeout: 2000 });
+    for (let i = 0; i < 100 && !(inst as unknown as { hasStrokesFor(t: unknown): boolean }).hasStrokesFor(thekaById('c01')!.parsed); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const before = ctx.sources.length;
+    run(1.5);
+    expect(inst.recentBeats().at(-1)!.theka.tradition).toBe('carnatic');
+    expect(ctx.sources.length).toBeGreaterThan(before);
+    // Every beat of the tala sounds: none fell silent for want of a sample.
+    const talaBeats = inst.recentBeats().filter((b) => b.theka.tradition === 'carnatic');
+    expect(talaBeats.length).toBeGreaterThan(2);
+    for (const b of talaBeats) expect(ctx.sources.some((src) => Math.abs(src.startedAt! - b.time) < 1e-9)).toBe(true);
+  });
+});
+
 describe('tabla and tanpura together', () => {
   it('play independently and simultaneously through the engine', async () => {
     let ctx: FakeAudioContext | null = null;

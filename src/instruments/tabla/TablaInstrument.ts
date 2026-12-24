@@ -2,7 +2,7 @@ import { smoothSet, volumeToGain } from '../../audio/gain';
 import type { OfflineRenderer } from '../../audio/render/OfflineRenderer';
 import type { LookaheadClock, ScheduleTask } from '../../audio/scheduling/LookaheadClock';
 import type { Instrument } from '../../audio/types';
-import { BAYAN_STROKES, DAYAN_STROKES } from '../../music/tabla/bols';
+import { strokesOf, type Tradition } from '../../music/tabla/bols';
 import { DEFAULT_TABLA, bayanBendCents, type TablaConfig } from '../../music/tabla/config';
 import type { ParsedTheka } from '../../music/tabla/notation';
 import { TaalSequencer, type BeatEvent, type StrokeEvent } from '../../music/tabla/sequencer';
@@ -124,7 +124,31 @@ export class TablaInstrument implements Instrument {
   setTheka(theka: ParsedTheka): void {
     if (theka === this.theka) return;
     this.theka = theka;
-    this.sequencer?.setTheka(theka);
+    if (!this.ctx || this.hasStrokesFor(theka)) {
+      this.sequencer?.setTheka(theka);
+      return;
+    }
+    // A Carnatic tala plays on the mridangam (or back to the tabla): its strokes aren't rendered
+    // yet, so the change waits for them rather than playing silent beats. A render takes a
+    // fraction of a second.
+    void this.renderBank().then(() => {
+      if (this.theka === theka) this.sequencer?.setTheka(theka);
+    });
+  }
+
+  private hasStrokesFor(theka: ParsedTheka): boolean {
+    const { dayan, bayan } = strokesOf(theka.tradition);
+    return [...dayan, ...bayan].every((s) => this.bank.has(s));
+  }
+
+  /** The drums needed: the chosen theka's, and the playing one's until the switch at sam. */
+  private traditions(): Tradition[] {
+    const set = new Set<Tradition>();
+    if (this.theka) set.add(this.theka.tradition);
+    const playing = this.sequencer?.currentTheka;
+    if (playing && this.isPlaying) set.add(playing.tradition);
+    if (set.size === 0) set.add('hindustani');
+    return [...set];
   }
 
   setConfig(config: TablaConfig): void {
@@ -309,13 +333,16 @@ export class TablaInstrument implements Instrument {
     if (!ctx) return;
     const generation = ++this.renderGeneration;
     const wanted: { stroke: StrokeKind; hz: number; variant: number; bend: number; key: string }[] = [];
-    for (const stroke of DAYAN_STROKES) {
-      for (let v = 0; v < STROKE_VARIANTS; v++) wanted.push({ stroke, hz: this.dayanHz, variant: v, bend: 0, key: `${stroke}:${this.dayanHz.toFixed(2)}:${v}` });
-    }
     const bend = bayanBendCents(this.config.bayanGlide);
-    for (const stroke of BAYAN_STROKES) {
-      const b = stroke === 'ge' ? bend : 0;
-      for (let v = 0; v < STROKE_VARIANTS; v++) wanted.push({ stroke, hz: this.bayanHz, variant: v, bend: b, key: `${stroke}:${this.bayanHz.toFixed(2)}:${b.toFixed(0)}:${v}` });
+    for (const tradition of this.traditions()) {
+      const { dayan, bayan } = strokesOf(tradition);
+      for (const stroke of dayan) {
+        for (let v = 0; v < STROKE_VARIANTS; v++) wanted.push({ stroke, hz: this.dayanHz, variant: v, bend: 0, key: `${stroke}:${this.dayanHz.toFixed(2)}:${v}` });
+      }
+      for (const stroke of bayan) {
+        const b = stroke === 'ge' ? bend : 0;
+        for (let v = 0; v < STROKE_VARIANTS; v++) wanted.push({ stroke, hz: this.bayanHz, variant: v, bend: b, key: `${stroke}:${this.bayanHz.toFixed(2)}:${b.toFixed(0)}:${v}` });
+      }
     }
     // Hold on to every buffer this bank needs before rendering: inserting new ones can evict
     // older entries from the cache, and the bank must not lose them.
