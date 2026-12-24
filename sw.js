@@ -18,9 +18,9 @@
 const sw = /** @type {any} */ (self);
 
 /** @type {string[]} */
-const PRECACHE = ["","assets/index-CA9b3Xz1.js","assets/index-iiAITt_B.css","assets/render.worker-BcUuMz-Q.js","assets/render.worker-D27I6drl.js","assets/ticker.worker-B8PfRCk1.js","icons/apple-touch-icon.png","icons/favicon.svg","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png","manifest.webmanifest"];
+const PRECACHE = ["","assets/index-Bw9yDsu_.js","assets/index-CKZ5xaB2.css","assets/render.worker-BcUuMz-Q.js","assets/render.worker-D27I6drl.js","assets/ticker.worker-B8PfRCk1.js","icons/apple-touch-icon.png","icons/favicon.svg","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable-512.png","manifest.webmanifest"];
 /** @type {string} */
-const VERSION = "7b3cb262ccfb";
+const VERSION = "dde9c9202599";
 
 const SCOPE = new URL(sw.registration.scope).pathname;
 // Caches are named per scope: the live app and each preview share the origin's Cache Storage,
