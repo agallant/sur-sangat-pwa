@@ -163,19 +163,23 @@ describe('stroke detail', () => {
   });
 
   it('plays each stroke through a low-pass set by its level', async () => {
-    // Teentaal at 120 with no variation: sam is accented, the khali's Ta is not.
-    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 });
+    // Teentaal at 120 with no variation: sam is accented, the khali's Ta is not. At 48 kHz the
+    // cutoffs aren't capped by the sample rate, so different levels must give different cutoffs.
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 }, undefined, undefined, 48_000);
     inst.start(0);
     run(4.6);
     const levels = new Set<number>();
+    const cutoffs = new Set<number>();
     for (const src of ctx.sources) {
       const tone = src.connections[0] as FakeBiquad;
       const level = voiceGain(src).gain.events[0]!.value;
       levels.add(Number(level.toFixed(3)));
       expect(tone.type).toBe('lowpass');
       expect(tone.frequency.value).toBeCloseTo(Math.min(toneCutoffHz(level), ctx.sampleRate * 0.45), 6);
+      cutoffs.add(Math.round(tone.frequency.value));
     }
     expect(levels.size).toBeGreaterThan(1); // more than one level was checked
+    expect(cutoffs.size).toBeGreaterThan(1); // and each got its own cutoff
   });
 
   it('plays the same exact sample every time when natural variation is off', async () => {
@@ -188,8 +192,8 @@ describe('stroke detail', () => {
   });
 });
 
-async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')!.parsed, renderer: StrokeRenderer = inlineStrokeRenderer()) {
-  const ctx = new FakeAudioContext({ sampleRate: SR });
+async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')!.parsed, renderer: StrokeRenderer = inlineStrokeRenderer(), sampleRate = SR) {
+  const ctx = new FakeAudioContext({ sampleRate });
   ctx.state = 'running';
   const ticker = new ManualTicker();
   const inst = new TablaInstrument(renderer, (c) => new LookaheadClock(() => c.currentTime, ticker, { lookahead: 0.2 }));
