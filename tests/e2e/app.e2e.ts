@@ -192,3 +192,29 @@ describe('tuning and screen', () => {
     await page.context().close();
   });
 });
+
+describe('lehra', () => {
+  it('plays a practice melody with a theka of the same length, even with the drums silent', async () => {
+    const { page, errors } = await openApp(browser, PHONE);
+    await page.locator('#theka-select').selectOption({ value: 't60' }); // 8 matras
+    const lehra = page.getByLabel('Lehra', { exact: true });
+    await lehra.selectOption({ label: 'Bhupali · 8' });
+    await expect.poll(() => page.locator('.lehra .tag').textContent()).toBe('Practice melody');
+    // Silence both drums, so whatever reaches the meter is the lehra.
+    await page.getByText('Drums and tuning').click();
+    await page.getByRole('slider', { name: 'Dayan (right drum) level' }).fill('0');
+    await page.getByRole('slider', { name: 'Bayan (left drum) level' }).fill('0');
+    await page.getByRole('button', { name: 'Play tabla' }).click();
+    await page.getByRole('button', { name: 'Stop tabla' }).waitFor({ timeout: 20_000 });
+    expect(await outputLevel(page)).toBeGreaterThan(-45);
+    await page.getByRole('button', { name: 'Stop tabla' }).click();
+    await page.waitForTimeout(800);
+    expect(await outputLevel(page)).toBeLessThan(-70);
+
+    // A theka of another length: the lehra says it is silent rather than playing out of cycle.
+    await page.locator('#theka-select').selectOption({ value: 't00' });
+    await expect.poll(() => page.locator('.lehra .note').first().textContent()).toContain('silent with this 16-matra theka');
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+});

@@ -357,6 +357,65 @@ describe('TablaInstrument', () => {
   });
 });
 
+describe('lehra', () => {
+  const lehra = (id: string, volume = 60) => ({ lehra: { id, volume } });
+
+  it('plays the melody in time with the matras, at the tuned swaras', async () => {
+    // Bhupali · 8 on an 8-matra theka: S R G P | D P G R, one note a matra.
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0, ...lehra('l8-bhupali') }, thekaById('t60')!.parsed);
+    inst.setLehraTuning(220, 'equal');
+    inst.start(0.1);
+    run(1.2);
+    // Each note: two reeds and a sub-octave, all started together.
+    const notes = ctx.oscillators.filter((o) => o.type === 'square');
+    expect(notes.slice(0, 3).map((o) => o.startedAt)).toEqual([0.1, 0.6, 1.1]);
+    // Sa, Re, Ga in equal temperament from Sa = 220 Hz; the square sounds an octave down.
+    expect(notes.slice(0, 3).map((o) => o.frequency.value * 2)).toEqual([220, 220 * 2 ** (2 / 12), 220 * 2 ** (4 / 12)].map((f) => expect.closeTo(f, 6)));
+  });
+
+  it('uses just intervals when the tuning asks for them', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0, ...lehra('l8-bhupali') }, thekaById('t60')!.parsed);
+    inst.setLehraTuning(220, 'just');
+    inst.start(0);
+    run(1.1);
+    const ga = ctx.oscillators.filter((o) => o.type === 'square')[2]!;
+    expect(ga.frequency.value * 2).toBeCloseTo(220 * 1.25, 6);
+  });
+
+  it('splits a matra between its notes', async () => {
+    // Yaman · 8 matra 2 is "N.,R": two half-matra notes.
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0, ...lehra('l8-yaman') }, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(1.3);
+    expect(ctx.oscillators.filter((o) => o.type === 'square').map((o) => o.startedAt)).toEqual([0, 1, 1.5]);
+  });
+
+  it('stays silent when the lehra does not fit the cycle, or is off', async () => {
+    const wrong = await setup({ tempo: 120, ...lehra('l8-yaman') }); // Teentaal: 16 matras
+    expect(wrong.inst.lehra).toBeNull();
+    wrong.inst.start(0);
+    wrong.run(2);
+    expect(wrong.ctx.oscillators).toHaveLength(0);
+    const off = await setup({ tempo: 120 });
+    off.inst.start(0);
+    off.run(2);
+    expect(off.ctx.oscillators).toHaveLength(0);
+  });
+
+  it('silences queued notes on stop', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0, ...lehra('l8-bhupali') }, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(0.55); // the lookahead has queued the note at 0.5 and maybe 1.0
+    inst.stop(0.55);
+    for (const o of ctx.oscillators) expect(o.stoppedAt!).toBeLessThanOrEqual(Math.max(0.55 + 0.25, o.startedAt!));
+    const queued = ctx.oscillators.filter((o) => o.startedAt! > 0.55);
+    for (const o of queued) expect(o.stoppedAt).toBe(o.startedAt);
+    const count = ctx.oscillators.length;
+    run(2);
+    expect(ctx.oscillators).toHaveLength(count);
+  });
+});
+
 describe('tabla and tanpura together', () => {
   it('play independently and simultaneously through the engine', async () => {
     let ctx: FakeAudioContext | null = null;

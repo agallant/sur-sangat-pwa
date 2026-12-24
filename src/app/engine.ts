@@ -52,6 +52,7 @@ effect(() => {
   const { pitch, tabla: t } = settings.value;
   const { dayanHz, bayanHz } = tablaPitch(pitch, t.teep, t.bayanTune);
   tabla.setPitch(dayanHz, bayanHz);
+  tabla.setLehraTuning(saHz(pitch), pitch.temperament);
 });
 effect(() => {
   const { mix, ...config } = settings.value.tabla;

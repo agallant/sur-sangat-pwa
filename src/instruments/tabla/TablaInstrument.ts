@@ -6,6 +6,9 @@ import { BAYAN_STROKES, DAYAN_STROKES } from '../../music/tabla/bols';
 import { DEFAULT_TABLA, type TablaConfig } from '../../music/tabla/config';
 import type { ParsedTheka } from '../../music/tabla/notation';
 import { TaalSequencer, type BeatEvent, type StrokeEvent } from '../../music/tabla/sequencer';
+import { lehraById, lehraSaHz, notesInMatra, type Lehra } from '../../music/lehra/lehra';
+import { swaraRatio } from '../../music/tuning/intervals';
+import type { Temperament } from '../../music/tuning/pitch';
 import { rng } from '../tanpura/synth';
 import { isRinging, type StrokeKind, type StrokeRenderParams } from './strokes';
 
@@ -23,6 +26,20 @@ const MAX_JITTER_S = 0.006;
 const RETUNE_GLIDE_S = 0.03;
 
 type Drum = 'dayan' | 'bayan';
+
+/** A sounding lehra note: a few oscillators (the reeds) through one envelope. */
+interface LehraVoice {
+  oscillators: OscillatorNode[];
+  gain: GainNode;
+  start: number;
+  stopAt: number;
+}
+
+/** Envelope of a lehra note: a reed's soft attack, and a short release so notes join smoothly. */
+const LEHRA_ATTACK_S = 0.035;
+const LEHRA_RELEASE_S = 0.09;
+/** Level of the lehra at full setting, against the drums. */
+const LEHRA_LEVEL = 0.32;
 
 interface Voice {
   source: AudioBufferSourceNode;
@@ -55,6 +72,11 @@ export class TablaInstrument implements Instrument {
   private clock: LookaheadClock | null = null;
   private dayanGain: GainNode | null = null;
   private bayanGain: GainNode | null = null;
+  private lehraGain: GainNode | null = null;
+  private lehraTone: BiquadFilterNode | null = null;
+  private readonly lehraVoices = new Set<LehraVoice>();
+  private lehraSa = 277.18;
+  private temperament: Temperament = 'just';
   private config: TablaConfig = DEFAULT_TABLA;
   private theka: ParsedTheka | null = null;
   private dayanHz = 277.18;
@@ -95,6 +117,14 @@ export class TablaInstrument implements Instrument {
     this.bayanGain = ctx.createGain();
     this.dayanGain.connect(output);
     this.bayanGain.connect(output);
+    // The lehra: a warm reed sound, low-passed like a harmonium heard across a room.
+    this.lehraTone = ctx.createBiquadFilter();
+    this.lehraTone.type = 'lowpass';
+    this.lehraTone.frequency.value = 2400;
+    this.lehraTone.Q.value = 0.7;
+    this.lehraGain = ctx.createGain();
+    this.lehraTone.connect(this.lehraGain);
+    this.lehraGain.connect(output);
     this.applyMix();
     await this.renderBank();
   }
@@ -107,6 +137,20 @@ export class TablaInstrument implements Instrument {
     this.bayanHz = bayanHz;
     this.retuneRinging();
     this.scheduleRerender();
+  }
+
+  /** Sa and temperament for the lehra's melody. */
+  setLehraTuning(saHz: number, temperament: Temperament): void {
+    if (!(saHz > 0)) return;
+    this.lehraSa = lehraSaHz(saHz);
+    this.temperament = temperament;
+  }
+
+  /** The lehra that will sound with the current theka, or null (off, or a different length). */
+  get lehra(): Lehra | null {
+    const l = lehraById(this.config.lehra.id);
+    const matras = (this.sequencer?.currentTheka ?? this.theka)?.matras.length;
+    return l && l.matras === matras ? l : null;
   }
 
   setTheka(theka: ParsedTheka): void {
@@ -143,10 +187,12 @@ export class TablaInstrument implements Instrument {
       // Let the drums ring out briefly rather than cutting them.
       this.damp(drum, when, 0.12);
     }
+    this.stopLehra(when);
   }
 
   resync(now: number): void {
     this.beats.length = 0;
+    this.stopLehra(now);
     this.sequencer?.reset(now + 0.05);
   }
 
@@ -170,8 +216,77 @@ export class TablaInstrument implements Instrument {
     for (const b of beats) {
       this.beats.push(b);
       if (this.beats.length > BEAT_LOG) this.beats.shift();
+      this.playLehra(b, now);
     }
     for (const s of strokes) this.play(s, now);
+  }
+
+  /** Schedules the lehra notes that start in this matra, timed from the matra itself. */
+  private playLehra(b: BeatEvent, now: number): void {
+    const l = lehraById(this.config.lehra.id);
+    if (!l || l.matras !== b.theka.matras.length || this.config.lehra.volume <= 0) return;
+    for (const n of notesInMatra(l, b.matra)) {
+      const time = Math.max(b.time + (n.start - b.matra) * b.duration, now);
+      const hz = this.lehraSa * swaraRatio(n.swara, this.temperament) * 2 ** n.octave;
+      this.lehraNote(hz, time, n.length * b.duration);
+    }
+  }
+
+  private lehraNote(hz: number, time: number, duration: number): void {
+    const ctx = this.ctx!;
+    if (!this.lehraTone) return;
+    const gain = ctx.createGain();
+    const end = time + Math.max(LEHRA_ATTACK_S * 2, duration - LEHRA_RELEASE_S * 0.5);
+    gain.gain.setValueAtTime(0, time);
+    gain.gain.linearRampToValueAtTime(1, time + LEHRA_ATTACK_S);
+    gain.gain.setTargetAtTime(0, end, LEHRA_RELEASE_S / 3);
+    gain.connect(this.lehraTone);
+    // Two reeds a few cents apart (the slow beating of a harmonium's double reed), and a softer
+    // square an octave down for body.
+    const parts: [OscillatorType, number, number][] = [
+      ['sawtooth', hz * 2 ** (-3 / 1200), 0.5],
+      ['sawtooth', hz * 2 ** (3 / 1200), 0.5],
+      ['square', hz / 2, 0.18],
+    ];
+    const oscillators: OscillatorNode[] = [];
+    const stopAt = end + LEHRA_RELEASE_S * 2;
+    for (const [type, f, level] of parts) {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.value = f;
+      const g = ctx.createGain();
+      g.gain.value = level;
+      osc.connect(g);
+      g.connect(gain);
+      osc.start(time);
+      osc.stop(stopAt);
+      oscillators.push(osc);
+    }
+    const voice: LehraVoice = { oscillators, gain, start: time, stopAt };
+    oscillators[0]!.onended = () => {
+      gain.disconnect();
+      this.lehraVoices.delete(voice);
+    };
+    this.lehraVoices.add(voice);
+  }
+
+  /** Silences lehra notes from `when`: queued ones never start, sounding ones fade quickly. */
+  private stopLehra(when: number): void {
+    for (const v of this.lehraVoices) {
+      if (v.stopAt <= when) continue;
+      v.gain.gain.cancelScheduledValues(when);
+      if (v.start >= when) v.gain.gain.setValueAtTime(0, when);
+      else v.gain.gain.setTargetAtTime(0, when, 0.03);
+      const stop = v.start >= when ? when : when + 0.25;
+      for (const o of v.oscillators) {
+        try {
+          o.stop(Math.max(stop, v.start));
+        } catch {
+          // Already stopped.
+        }
+      }
+      v.stopAt = stop;
+    }
   }
 
   private play(ev: StrokeEvent, now: number): void {
@@ -270,6 +385,7 @@ export class TablaInstrument implements Instrument {
     const now = (this.ctx as AudioContext).currentTime;
     smoothSet(this.dayanGain.gain, volumeToGain(this.config.dayan), now);
     smoothSet(this.bayanGain.gain, volumeToGain(this.config.bayan), now);
+    if (this.lehraGain) smoothSet(this.lehraGain.gain, volumeToGain(this.config.lehra.volume) * LEHRA_LEVEL, now);
   }
 
   private scheduleRerender(): void {

@@ -1,6 +1,7 @@
 import { saHz, type Tuning } from '../tuning/pitch';
 import { swaraRatio } from '../tuning/intervals';
 import { DEFAULT_THEKA_ID } from './catalog';
+import { lehraById } from '../lehra/lehra';
 import { DEFAULT_LAYA_THRESHOLDS, clampTempo, sanitizeLayaThresholds, type LayaThresholds } from './tempo';
 
 /** Everything that shapes the tabla's playing (instrument volume and mute live in the mixer). */
@@ -23,6 +24,8 @@ export interface TablaConfig {
   layaThresholds: LayaThresholds;
   /** Show the bols of each matra under the beat display. */
   showBols: boolean;
+  /** Lehra played with the tabla ("off" for none) and its level, 0–100. */
+  lehra: { id: string; volume: number };
 }
 
 export const DEFAULT_TABLA: TablaConfig = {
@@ -35,6 +38,7 @@ export const DEFAULT_TABLA: TablaConfig = {
   variation: 40,
   layaThresholds: [...DEFAULT_LAYA_THRESHOLDS],
   showBols: true,
+  lehra: { id: 'off', volume: 60 },
 };
 
 export const BAYAN_TUNE_LIMIT = 7;
@@ -65,6 +69,15 @@ export function sanitizeTabla(input: unknown, knownTheka: (id: string) => boolea
     variation: num(o.variation, d.variation, 0, 100),
     layaThresholds: sanitizeLayaThresholds(o.layaThresholds),
     showBols: typeof o.showBols === 'boolean' ? o.showBols : d.showBols,
+    lehra: sanitizeLehra(o.lehra),
+  };
+}
+
+function sanitizeLehra(input: unknown): TablaConfig['lehra'] {
+  const o = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
+  return {
+    id: typeof o.id === 'string' && lehraById(o.id) ? o.id : 'off',
+    volume: num(o.volume, DEFAULT_TABLA.lehra.volume, 0, 100),
   };
 }
 

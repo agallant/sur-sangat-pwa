@@ -8,6 +8,7 @@ import { findTheka, settings, updateSettings, userThekas } from '../../state/sto
 import { Slider } from '../Slider';
 import { Switch } from '../Switch';
 import { BeatDisplay } from './BeatDisplay';
+import { LehraControl } from './LehraControl';
 import { TempoControl } from './TempoControl';
 
 type TablaSettings = TablaConfig & { mix: { volume: number; muted: boolean } };
@@ -135,6 +136,8 @@ export function TablaPanel() {
         matras={theka.parsed.matras.length}
         onChange={(tempo) => update(() => ({ tempo }))}
       />
+
+      <LehraControl matras={theka.parsed.matras.length} lehra={t.lehra} onChange={(lehra) => update(() => ({ lehra }))} />
 
       <Slider
         label="Tabla volume"

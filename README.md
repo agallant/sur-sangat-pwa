@@ -22,7 +22,8 @@ what's next is tracked here, honestly:
 | Keeps the screen on while playing (Screen Wake Lock: Safari on iOS 16.4+, home-screen app on iOS 18.4+), on by default | ✅ Working |
 | Fuller synthesized strokes (bayan glide, tanpura jawari) | Planned |
 | Practice tools: gradual tempo increase, tap tempo, count-in, timer and log, foot pedal | Planned |
-| Lehra loops, Carnatic talas, richer theka editing, sharing by link | Planned |
+| Lehra: an original practice melody (Yaman, Bhupali, Bhairav) for 6, 7, 8, 10, 12, 14 and 16 matras, in the chosen tuning | ✅ Working |
+| Carnatic talas, richer theka editing, sharing by link | Planned |
 
 ## Install it on your phone or tablet
 
