@@ -9,6 +9,12 @@
  *   grazes it. The result is a bright band of harmonics that blooms just after the pluck and then
  *   slides down the spectrum as the string calms: the tanpura's "shimmer". Modelled as a moving
  *   spectral emphasis whose centre falls over the life of the note.
+ * - As the string grazes the curved bridge, the point where it leaves the bridge creeps along it
+ *   while the swing dies down. That acts like a comb across the harmonics whose teeth slowly
+ *   move: the slow swirl heard inside a sustained tanpura note. Modelled as a cosine comb over
+ *   harmonic number whose spacing drifts over the note's life.
+ * - A string plucked hard is stretched a little sharp and settles to pitch within a few hundred
+ *   milliseconds (tension modulation): a few cents at the start of each pluck.
  * - The gourd and the top plate add broad resonances (fixed in frequency, whatever the note).
  * - Each harmonic wavers a little in level (slow random tremolo), so the sound is alive rather
  *   than static, and the pluck itself has a short noisy transient.
@@ -45,6 +51,11 @@ const MAX_PARTIAL_HZ = 9000;
 const BLOCK = 64;
 /** Blocks between pauses in `tanpuraStringSteps`: about 8k samples, 2–3 ms of work on a laptop. */
 const BLOCKS_PER_STEP = 128;
+/** Initial sharpness of a pluck in cents, and how fast it settles. */
+const SETTLE_CENTS = 6;
+const SETTLE_TAU_S = 0.12;
+/** After this long the settle is below a hundredth of a cent and the pitch is fixed. */
+const SETTLE_END_S = SETTLE_TAU_S * 6.5;
 
 /** Broad gourd/plate resonances, as a gain multiplier at frequency f. */
 function bodyResponse(f: number): number {
@@ -90,6 +101,7 @@ export function* tanpuraStringSteps(p: StringRenderParams): Generator<void, Floa
   const c = new Float64Array(count);
   const cw = new Float64Array(count);
   const sw = new Float64Array(count);
+  const w0 = new Float64Array(count);
   const amp = new Float64Array(count);
   const tau = new Float64Array(count);
   const shimRate = new Float64Array(count);
@@ -100,6 +112,7 @@ export function* tanpuraStringSteps(p: StringRenderParams): Generator<void, Floa
     // A whisker of inharmonicity, as in any real string.
     const f = p.hz * k * Math.sqrt(1 + 1.5e-6 * k * k);
     const w = (2 * Math.PI * f) / sr;
+    w0[i] = w;
     const phase = rand() * 2 * Math.PI;
     s[i] = Math.sin(phase);
     c[i] = Math.cos(phase);
@@ -119,6 +132,12 @@ export function* tanpuraStringSteps(p: StringRenderParams): Generator<void, Floa
   const bandTau = 1.1 + 1.8 * jaw;
   const bandWidth = 2.5 + 3 * jaw;
   const bandGain = 3.2 * jaw;
+  // Jawari comb: teeth spaced 1/x harmonics apart, x drifting from combFrom to combTo.
+  const combDepth = 0.45 * jaw;
+  const combFrom = 0.085 + rand() * 0.01;
+  const combTo = 0.035 + rand() * 0.01;
+  const combTau = 2.2 + 2.5 * jaw;
+  const settleCents = SETTLE_CENTS * (0.7 + rand() * 0.6);
 
   const ampStart = new Float64Array(count);
   const ampEnd = new Float64Array(count);
@@ -133,12 +152,29 @@ export function* tanpuraStringSteps(p: StringRenderParams): Generator<void, Floa
     // The band blooms over the first ~120 ms after the pluck.
     const bloom0 = 1 - Math.exp(-t0 / 0.04);
     const bloom1 = 1 - Math.exp(-t1 / 0.04);
+    const x0 = combTo + (combFrom - combTo) * Math.exp(-t0 / combTau);
+    const x1 = combTo + (combFrom - combTo) * Math.exp(-t1 / combTau);
+    // Pitch settle: retune every harmonic's oscillator while it is still audible.
+    if (t0 < SETTLE_END_S) {
+      const k = 2 ** ((settleCents * Math.exp(-(t0 + t1) / 2 / SETTLE_TAU_S)) / 1200);
+      for (let i = 0; i < count; i++) {
+        cw[i] = Math.cos(w0[i]! * k);
+        sw[i] = Math.sin(w0[i]! * k);
+      }
+    } else if (t0 - BLOCK / sr < SETTLE_END_S) {
+      for (let i = 0; i < count; i++) {
+        cw[i] = Math.cos(w0[i]!);
+        sw[i] = Math.sin(w0[i]!);
+      }
+    }
     for (let i = 0; i < count; i++) {
       const k = i + 1;
       const d0 = (k - centre0) / bandWidth;
       const d1 = (k - centre1) / bandWidth;
-      const e0 = 1 + bandGain * bloom0 * Math.exp(-0.5 * d0 * d0);
-      const e1 = 1 + bandGain * bloom1 * Math.exp(-0.5 * d1 * d1);
+      const comb0 = 1 + combDepth * bloom0 * Math.cos(2 * Math.PI * k * x0);
+      const comb1 = 1 + combDepth * bloom1 * Math.cos(2 * Math.PI * k * x1);
+      const e0 = (1 + bandGain * bloom0 * Math.exp(-0.5 * d0 * d0)) * comb0;
+      const e1 = (1 + bandGain * bloom1 * Math.exp(-0.5 * d1 * d1)) * comb1;
       const sh0 = 1 + shimDepth[i]! * Math.sin(shimPhase[i]! + 2 * Math.PI * shimRate[i]! * t0);
       const sh1 = 1 + shimDepth[i]! * Math.sin(shimPhase[i]! + 2 * Math.PI * shimRate[i]! * t1);
       ampStart[i] = amp[i]! * Math.exp(-t0 / tau[i]!) * e0 * sh0;
