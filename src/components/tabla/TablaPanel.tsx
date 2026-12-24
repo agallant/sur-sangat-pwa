@@ -1,6 +1,6 @@
 import { engine, engineState, tabla } from '../../app/engine';
 import { DEFAULT_THEKA_ID, THEKAS, THEKA_GROUPS, thekaById } from '../../music/tabla/catalog';
-import { BAYAN_TUNE_LIMIT, bayanBendCents, teepAvailable, tablaPitch, type TablaConfig } from '../../music/tabla/config';
+import { BAYAN_TUNE_LIMIT, TEEP_FORCED_BELOW_MIDI, bayanBendCents, teepActive, teepAvailable, tablaPitch, type TablaConfig } from '../../music/tabla/config';
 import { layaFor } from '../../music/tabla/tempo';
 import { noteLabel } from '../../music/tuning/pitch';
 import { reducedMotion } from '../../services/motion';
@@ -18,14 +18,16 @@ function update(change: (t: TablaSettings) => Partial<TablaSettings>) {
 
 export function TablaPanel() {
   const t = settings.value.tabla;
-  const { tonic, cents } = settings.value.pitch;
+  const { pitch } = settings.value;
+  const { tonic } = pitch;
   const { playing, starting } = engineState.value;
   const isPlaying = playing.has('tabla');
   const isStarting = starting.has('tabla');
   const theka = findTheka(t.thekaId) ?? thekaById(DEFAULT_THEKA_ID)!;
   const laya = layaFor(t.tempo, t.layaThresholds);
-  const canTeep = teepAvailable(tonic);
-  const { dayanHz, bayanHz } = tablaPitch(tonic, cents, t.teep, t.bayanTune);
+  const forcedTeep = tonic < TEEP_FORCED_BELOW_MIDI;
+  const canTeep = teepAvailable(tonic) && !forcedTeep;
+  const { dayanHz, bayanHz } = tablaPitch(pitch, t.teep, t.bayanTune);
 
   return (
     <section class="panel instrument" aria-labelledby="tabla-title">
@@ -166,15 +168,17 @@ export function TablaPanel() {
           />
           <Switch
             label="Teep (tabla an octave higher)"
-            checked={t.teep && canTeep}
+            checked={teepActive(tonic, t.teep)}
             disabled={!canTeep}
             onChange={(teep) => update(() => ({ teep }))}
           />
           <p class="note">
             Dayan tuned to Sa at {dayanHz.toFixed(1)} Hz.{' '}
-            {canTeep
-              ? 'Teep lifts the tabla an octave for low tonics, where it would otherwise sound very deep.'
-              : `Teep is for tonics up to ${noteLabel(54)}; at ${noteLabel(tonic)} the tabla already sits in its natural range.`}
+            {forcedTeep
+              ? `Below ${noteLabel(TEEP_FORCED_BELOW_MIDI)} a dayan can't be tuned to Sa itself, so teep is always on.`
+              : canTeep
+                ? 'Teep lifts the tabla an octave for low tonics, where it would otherwise sound very deep.'
+                : `Teep is for tonics up to ${noteLabel(54)}; at ${noteLabel(tonic)} the tabla already sits in its natural range.`}
           </p>
           <Slider
             label="Natural variation"

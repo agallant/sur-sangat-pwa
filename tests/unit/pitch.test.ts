@@ -1,16 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
+  REFERENCE_A4_MAX,
+  REFERENCE_A4_MIN,
   TONIC_MAX_MIDI,
   TONIC_MIN_MIDI,
+  clampReferenceA4,
   centsToRatio,
   clampTonic,
   describePitch,
   midiToHz,
   noteLabel,
   ratioToCents,
+  saHz,
   tonicChoices,
   tonicHz,
 } from '../../src/music/tuning/pitch';
+import { SWARAS, swaraRatio } from '../../src/music/tuning/intervals';
 
 describe('pitch', () => {
   it('converts notes to frequency at A4 = 440 Hz', () => {
@@ -20,13 +25,31 @@ describe('pitch', () => {
     expect(midiToHz(49)).toBeCloseTo(138.5913, 3); // C#3
   });
 
-  it('spans lower-octave C to higher-octave F#', () => {
+  it('spans A2 to B4', () => {
     const choices = tonicChoices();
-    expect(choices).toHaveLength(19);
-    expect(noteLabel(choices[0]!)).toBe('C3');
-    expect(noteLabel(choices.at(-1)!)).toBe('F#4');
-    expect(midiToHz(TONIC_MIN_MIDI)).toBeCloseTo(130.81, 2);
-    expect(midiToHz(TONIC_MAX_MIDI)).toBeCloseTo(369.99, 2);
+    expect(choices).toHaveLength(27);
+    expect(noteLabel(choices[0]!)).toBe('A2');
+    expect(noteLabel(choices.at(-1)!)).toBe('B4');
+    expect(midiToHz(TONIC_MIN_MIDI)).toBeCloseTo(110, 6);
+    expect(midiToHz(TONIC_MAX_MIDI)).toBeCloseTo(493.88, 2);
+  });
+
+  it('follows the concert pitch, kept within 415–466 Hz', () => {
+    expect(saHz({ tonic: 69, cents: 0, referenceA4: 432 })).toBe(432);
+    expect(saHz({ tonic: 57, cents: 0, referenceA4: 442 })).toBeCloseTo(221, 9);
+    expect(clampReferenceA4(400)).toBe(REFERENCE_A4_MIN);
+    expect(clampReferenceA4(500)).toBe(REFERENCE_A4_MAX);
+    expect(clampReferenceA4(441.6)).toBe(442);
+    expect(clampReferenceA4(Number.NaN)).toBe(440);
+  });
+
+  it('tunes swaras just or equal-tempered', () => {
+    expect(swaraRatio('P', 'just')).toBe(1.5);
+    expect(swaraRatio('m', 'just')).toBeCloseTo(4 / 3, 12);
+    expect(swaraRatio('P', 'equal')).toBeCloseTo(2 ** (7 / 12), 12);
+    expect(swaraRatio('S', 'equal')).toBe(1);
+    // Just and equal never differ by more than about a sixth of a semitone.
+    for (const s of SWARAS) expect(Math.abs(ratioToCents(swaraRatio(s, 'just') / swaraRatio(s, 'equal')))).toBeLessThan(18);
   });
 
   it('applies fine tuning in cents', () => {

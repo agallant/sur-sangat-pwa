@@ -15,10 +15,14 @@ what's next is tracked here, honestly:
 | --- | --- |
 | App shell, offline install, settings that survive restarts | ✅ Working |
 | Shared audio engine: start on tap, master volume and mute, limiter, interruption recovery | ✅ Working |
-| Tanpura: tonic C to F#, fine tuning, Pa/Ma/Ni/off, Hindustani and Carnatic plucking | ✅ Working |
+| Tanpura: Sa from A2 to B4, fine tuning, concert pitch A = 415–466 Hz, pure or equal-tempered intervals, Pa/Ma/Ni/off, Hindustani and Carnatic plucking | ✅ Working |
 | Tabla: 60-entry theka library ([sources](docs/TAALS.md)), 10–600 matras/min, laya, dayan and bayan levels, teep, beat display | ✅ Working |
 | Presets (10 to start, up to 50), your own thekas, JSON backup and restore | ✅ Working |
 | Keyboard shortcuts (listed in Settings), browser tests at phone, tablet and desktop sizes | ✅ Working |
+| Keeps the screen on while playing (Screen Wake Lock: Safari on iOS 16.4+, home-screen app on iOS 18.4+), on by default | ✅ Working |
+| Synthesized sound, no recordings: adjustable bayan glide on Ge, shimmering dayan overtones, softer strokes darker, tanpura jawari swirl and pitch settle. No CC0 tabla recordings were found, so every sound is synthesized | ✅ Working |
+| Practice tools: gradual tempo increase, tap tempo, count-in, timer and log, foot pedal | Planned |
+| Lehra loops, Carnatic talas, richer theka editing, sharing by link | Planned |
 
 ## Install it on your phone or tablet
 
