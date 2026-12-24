@@ -1,17 +1,43 @@
 /**
- * Pitch maths for the shared tonic (Sa). The selectable range follows the reference instrument:
- * C of the lower octave up to F# of the higher one (C3–F#4, 19 semitones), which covers the
- * usual male and female vocal tonics and most instruments.
+ * Pitch maths for the shared tonic (Sa). The selectable range runs from A2 to B4 (27 semitones):
+ * wider than the usual C3–F#4 of hardware tanpuras, so deep male voices, bass instruments and
+ * high female voices or flutes all find their Sa.
  */
 
 export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
 
-/** MIDI number of the lowest selectable tonic (C3). */
-export const TONIC_MIN_MIDI = 48;
-/** MIDI number of the highest selectable tonic (F#4). */
-export const TONIC_MAX_MIDI = 66;
+/** MIDI number of the lowest selectable tonic (A2). */
+export const TONIC_MIN_MIDI = 45;
+/** MIDI number of the highest selectable tonic (B4). */
+export const TONIC_MAX_MIDI = 71;
 export const FINE_TUNE_LIMIT_CENTS = 50;
 export const DEFAULT_REFERENCE_A4 = 440;
+/** Concert pitch range: 415 Hz (baroque pitch) to 466 Hz, enough for harmoniums tuned sharp or flat. */
+export const REFERENCE_A4_MIN = 415;
+export const REFERENCE_A4_MAX = 466;
+
+/**
+ * How the intervals above Sa are tuned. "just" uses the pure ratios a tanpura is tuned to by
+ * ear (Pa 3:2, Ma 4:3); "equal" uses equal temperament, to sit with a harmonium or keyboard.
+ */
+export type Temperament = 'just' | 'equal';
+export const TEMPERAMENTS: readonly Temperament[] = ['just', 'equal'];
+
+/** Everything that decides the frequency of Sa and of the notes tuned against it. */
+export interface Tuning {
+  /** MIDI note of Sa. */
+  tonic: number;
+  /** Fine tuning in cents, ±50. */
+  cents: number;
+  /** Frequency of A4 in Hz that the note names refer to. */
+  referenceA4: number;
+  temperament: Temperament;
+}
+
+export function clampReferenceA4(hz: number): number {
+  if (!Number.isFinite(hz)) return DEFAULT_REFERENCE_A4;
+  return Math.min(REFERENCE_A4_MAX, Math.max(REFERENCE_A4_MIN, Math.round(hz)));
+}
 
 export function midiToHz(midi: number, a4 = DEFAULT_REFERENCE_A4): number {
   return a4 * 2 ** ((midi - 69) / 12);
@@ -28,6 +54,11 @@ export function ratioToCents(ratio: number): number {
 /** Frequency of Sa for a tonic note, fine-tuned by `cents`. */
 export function tonicHz(midi: number, cents = 0, a4 = DEFAULT_REFERENCE_A4): number {
   return midiToHz(midi, a4) * centsToRatio(cents);
+}
+
+/** Frequency of Sa for a tuning. */
+export function saHz(t: Pick<Tuning, 'tonic' | 'cents' | 'referenceA4'>): number {
+  return tonicHz(t.tonic, t.cents, t.referenceA4);
 }
 
 export function noteName(midi: number): string {

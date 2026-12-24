@@ -15,7 +15,7 @@ import {
   type PluckStyle,
 } from '../../music/tanpura/pattern';
 import { FIRST_STRING_LABEL, FIRST_STRING_OPTIONS, STRING_COUNT, tuneStrings, type FirstString } from '../../music/tanpura/strings';
-import { tonicHz } from '../../music/tuning/pitch';
+import { saHz } from '../../music/tuning/pitch';
 import { reducedMotion } from '../../services/motion';
 import { settings, updateSettings } from '../../state/store';
 import { Segmented } from '../Segmented';
@@ -135,8 +135,8 @@ export function TanpuraPanel() {
   const { playing, starting } = engineState.value;
   const isPlaying = playing.has('tanpura');
   const isStarting = starting.has('tanpura');
-  const { tonic, cents } = settings.value.pitch;
-  const tunings = tuneStrings(tonicHz(tonic, cents), t.firstString);
+  const { pitch } = settings.value;
+  const tunings = tuneStrings(saHz(pitch), t.firstString, pitch.temperament);
   const pattern = patternFor(t.style, t.customPattern);
   const cycle = cycleCounts(pattern) * countSeconds(t.speed);
 

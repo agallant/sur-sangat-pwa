@@ -5,6 +5,7 @@ import { StudioScreen } from '../screens/StudioScreen';
 import { ThekasScreen } from '../screens/ThekasScreen';
 import { settings } from '../state/store';
 import { installShortcuts, shortcutAnnouncement } from './keyboard';
+import './wake';
 
 type Screen = 'studio' | 'settings' | 'thekas';
 

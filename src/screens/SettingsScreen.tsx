@@ -3,6 +3,7 @@ import { Fragment } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { engine, engineState } from '../app/engine';
 import { SHORTCUTS } from '../app/shortcuts';
+import { screenWake, wakeStatus } from '../app/wake';
 import { BUILD } from '../build-info';
 import { engineStatusText } from '../components/EngineStatus';
 import { Segmented } from '../components/Segmented';
@@ -69,6 +70,19 @@ function Diagnostics() {
       )}
     </dl>
   );
+}
+
+function keepAwakeText(on: boolean): string {
+  if (!screenWake.supported) return 'This browser can\'t keep the screen on. On iPhone and iPad it needs iOS 16.4 or later.';
+  if (!on) return 'Off: the screen dims and locks as usual. Playback carries on where the system allows it.';
+  switch (wakeStatus.value) {
+    case 'active':
+      return 'On now: the screen stays on until playback stops.';
+    case 'refused':
+      return 'The system refused this time (Low Power Mode can do that). The screen may lock as usual.';
+    default:
+      return 'The screen stays on while the tanpura or tabla plays.';
+  }
 }
 
 function StorageSection() {
@@ -380,6 +394,13 @@ export function SettingsScreen() {
               { value: 'full', label: 'Full' },
             ]}
             onChange={(motion) => updateSettings((c) => ({ ...c, display: { ...c.display, motion } }))}
+          />
+          <Switch
+            label="Keep the screen on while playing"
+            description={keepAwakeText(s.display.keepAwake)}
+            checked={s.display.keepAwake && screenWake.supported}
+            disabled={!screenWake.supported}
+            onChange={(keepAwake) => updateSettings((c) => ({ ...c, display: { ...c.display, keepAwake } }))}
           />
         </section>
 
