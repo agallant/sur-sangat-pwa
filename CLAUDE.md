@@ -205,6 +205,7 @@ CI runs `package.json` scripts by name with the package manager implied by the l
 | `typecheck` | if no `tsconfig.json` | Without it, CI runs `tsc --noEmit` against `tsconfig.json` |
 | `lint` | no | Run when present |
 | `test` | no | Run when present; tests must not need a display or network |
+| `test:e2e` | no | Browser tests, run when present after `test`. If the project depends on `playwright`, CI first installs its Chromium (headless shell) with system dependencies |
 
 The build output must contain `index.html` with a `<link rel="manifest">` that points to a
 manifest file in the build.
