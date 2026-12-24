@@ -5,6 +5,7 @@ import { runSliced } from '../../src/audio/render/OfflineRenderer';
 import { inlineStringRenderer, type StringRenderer } from '../../src/instruments/tanpura/renderer';
 import { renderTanpuraString, tanpuraStringSteps } from '../../src/instruments/tanpura/synth';
 import { DEFAULT_TANPURA, type TanpuraConfig } from '../../src/music/tanpura/config';
+import { midiToHz } from '../../src/music/tuning/pitch';
 import { FakeAudioContext, type FakeBufferSource, type FakeGain } from '../fakes/fakeAudioContext';
 import { ManualTicker } from '../fakes/manualTicker';
 
@@ -132,6 +133,35 @@ describe('TanpuraInstrument', () => {
       expect(src.playbackRate.value).toBeLessThan(1.002);
       expect(inst.recentPlucks()[0]).toMatchObject({ string: 0 });
     }
+  });
+
+  it('keeps every string playable after many retunings fill the cache', async () => {
+    const hz = (m: number) => midiToHz(m);
+    const { inst, run, ctx } = await setup({ firstString: 'pa', speed: 60 }, hz(48));
+    vi.useFakeTimers();
+    try {
+      const settle = () => vi.advanceTimersByTimeAsync(400);
+      // Six pitches fill the cache (four strings each), then back to the first, then the first
+      // string changes temperament and back: the bank must still hold all four strings.
+      for (let m = 49; m <= 53; m++) {
+        inst.setPitch(hz(m), 'just');
+        await settle();
+      }
+      inst.setPitch(hz(48), 'just');
+      await settle();
+      inst.setPitch(hz(48), 'equal');
+      await settle();
+      inst.setPitch(hz(48), 'just');
+      await settle();
+    } finally {
+      vi.useRealTimers();
+    }
+    inst.start(0);
+    run(4.5);
+    const plucked = new Set(inst.recentPlucks().map((p) => p.string));
+    expect(plucked).toEqual(new Set([0, 1, 2, 3]));
+    // Every pluck made a sound: none was skipped for a missing buffer.
+    expect(ctx.sources.length).toBe(inst.recentPlucks().length);
   });
 
   it('leaves the first string silent when it is off', async () => {

@@ -4,6 +4,7 @@ import type { Instrument } from '../../audio/types';
 import { DEFAULT_TANPURA, ringSeconds, toneShelves, type TanpuraConfig } from '../../music/tanpura/config';
 import { PluckSequencer, patternFor, type PluckEvent } from '../../music/tanpura/pattern';
 import { STRING_COUNT, tuneStrings } from '../../music/tanpura/strings';
+import type { Temperament } from '../../music/tuning/pitch';
 import { rng } from './synth';
 import type { StringRenderer } from './renderer';
 
@@ -58,6 +59,7 @@ export class TanpuraInstrument implements Instrument {
   private highShelf: BiquadFilterNode | null = null;
   private config: TanpuraConfig = DEFAULT_TANPURA;
   private saHz = 138.59;
+  private temperament: Temperament = 'just';
   private sequencer: PluckSequencer | null = null;
   /** Every voice that is sounding or queued, per string, until it ends. */
   private readonly voices: Set<Voice>[] = Array.from({ length: STRING_COUNT }, () => new Set<Voice>());
@@ -112,10 +114,11 @@ export class TanpuraInstrument implements Instrument {
     await this.renderBank();
   }
 
-  /** Sets Sa (in Hz, fine tuning included). */
-  setPitch(saHz: number): void {
-    if (!(saHz > 0) || saHz === this.saHz) return;
+  /** Sets Sa (in Hz, fine tuning included) and how the first string is tuned against it. */
+  setPitch(saHz: number, temperament: Temperament = this.temperament): void {
+    if (!(saHz > 0) || (saHz === this.saHz && temperament === this.temperament)) return;
     this.saHz = saHz;
+    this.temperament = temperament;
     this.retuneRinging();
     this.scheduleRerender();
   }
@@ -180,7 +183,7 @@ export class TanpuraInstrument implements Instrument {
   private pluck(ev: PluckEvent): void {
     const ctx = this.ctx!;
     const sb = this.bank[ev.string];
-    const tuning = tuneStrings(this.saHz, this.config.firstString)[ev.string]!;
+    const tuning = tuneStrings(this.saHz, this.config.firstString, this.temperament)[ev.string]!;
     if (!sb || tuning.hz === null) return;
 
     // Natural variation: up to 8 ms late, ±1.5 dB, ±1.5 cents.
@@ -251,7 +254,7 @@ export class TanpuraInstrument implements Instrument {
   private retuneRinging(): void {
     if (!this.ctx) return;
     const now = (this.ctx as AudioContext).currentTime;
-    const tunings = tuneStrings(this.saHz, this.config.firstString);
+    const tunings = tuneStrings(this.saHz, this.config.firstString, this.temperament);
     this.voices.forEach((set, i) => {
       const hz = tunings[i]!.hz;
       if (!hz) return;
@@ -289,10 +292,22 @@ export class TanpuraInstrument implements Instrument {
     const ctx = this.ctx;
     if (!ctx) return;
     const generation = ++this.renderGeneration;
-    const tunings = tuneStrings(this.saHz, this.config.firstString);
+    const tunings = tuneStrings(this.saHz, this.config.firstString, this.temperament);
     const jawari = this.config.jawari / 100;
     const keyFor = (hz: number, i: number) => `${i}:${hz.toFixed(2)}:${jawari.toFixed(2)}`;
-    const missing = tunings.filter((t) => t.hz !== null && !this.cache.has(keyFor(t.hz, t.index)));
+    // Hold on to every buffer this bank needs before rendering: inserting new ones can evict
+    // older entries from the cache, and the bank must not lose them.
+    const retained = new Map<number, AudioBuffer>();
+    for (const t of tunings) {
+      if (t.hz === null) continue;
+      const key = keyFor(t.hz, t.index);
+      const hit = this.cache.get(key);
+      if (hit) {
+        retained.set(t.index, hit);
+        this.remember(key, hit);
+      }
+    }
+    const missing = tunings.filter((t) => t.hz !== null && !retained.has(t.index));
     if (missing.length > 0) {
       const data = await this.renderer.render(
         missing.map((t) => ({
@@ -309,6 +324,7 @@ export class TanpuraInstrument implements Instrument {
         const buffer = ctx.createBuffer(1, samples.length, ctx.sampleRate);
         buffer.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
         this.remember(keyFor(t.hz!, t.index), buffer);
+        retained.set(t.index, buffer);
       });
     }
     // A newer render started while this one ran: let it decide, unless there is nothing to play
@@ -316,7 +332,7 @@ export class TanpuraInstrument implements Instrument {
     if (generation !== this.renderGeneration && this.ready) return;
     this.bank = tunings.map((t) => {
       if (t.hz === null) return null;
-      const buffer = this.cache.get(keyFor(t.hz, t.index));
+      const buffer = retained.get(t.index);
       return buffer ? { buffer, hz: t.hz } : null;
     });
   }

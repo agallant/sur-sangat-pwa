@@ -239,7 +239,7 @@ function starter(n: number, name: string, tonic: number, thekaId: string, tempo:
     name,
     session: {
       master: d.master,
-      pitch: { tonic, cents: 0 },
+      pitch: { ...d.pitch, tonic },
       tanpura: { ...d.tanpura, ...tanpura },
       tabla: { ...d.tabla, thekaId, tempo },
     },

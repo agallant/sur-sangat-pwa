@@ -688,6 +688,11 @@ code {
   min-width: 0;
 }
 
+.pitch__tuning {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
 /* ---------- Tanpura strings ---------- */
 
 .strings {
