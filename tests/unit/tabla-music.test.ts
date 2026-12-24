@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { resolveStrokes } from '../../src/music/tabla/bols';
 import { THEKAS, THEKA_GROUPS, THEKA_SPECS, thekaById } from '../../src/music/tabla/catalog';
 import { DEFAULT_TABLA, sanitizeTabla, tablaPitch, teepActive, teepAvailable } from '../../src/music/tabla/config';
-import { NotationError, formatTheka, parseMatra, parseTheka } from '../../src/music/tabla/notation';
+import { NotationError, formatEnding, formatTheka, parseEnding, parseMatra, parseTheka } from '../../src/music/tabla/notation';
 import { TaalSequencer, type StrokeEvent } from '../../src/music/tabla/sequencer';
 import {
   DEFAULT_LAYA_THRESHOLDS,
@@ -451,6 +451,45 @@ describe('tempo ramp', () => {
     collect(seq, 20);
     expect(seq.currentTempo).toBe(70);
     expect(seq.ramping).toBe(false);
+  });
+});
+
+describe('ending variations', () => {
+  const keherwa = () => parseTheka('Dha Ge Na Ti | Na Ka Dhi Na', ['X', '0']);
+
+  it('parses an ending for the end of the cycle, and refuses one that cannot play', () => {
+    const ending = parseEnding('TiRaKiTa^ | Dha', 2, 8);
+    expect(ending.every).toBe(2);
+    expect(ending.matras.map((m) => m.bols.map((b) => b.bol).join(''))).toEqual(['TiRaKiTa', 'Dha']);
+    expect(formatEnding(ending)).toBe('TiRaKiTa^ Dha');
+    expect(() => parseEnding('', 2, 8)).toThrow(/at least one matra/);
+    expect(() => parseEnding('Dha '.repeat(9), 2, 8)).toThrow(/9 matras but the cycle only 8/);
+    expect(() => parseEnding('Dha', 3, 8)).toThrow(/every 1, 2, 4 or 8/);
+    expect(() => parseEnding('S S', 1, 8)).toThrow(/no strokes/);
+    expect(() => parseEnding('Dha Zap', 1, 8)).toThrow(NotationError);
+  });
+
+  it('plays the ending in place of the last matras on every n-th cycle, and the theka otherwise', () => {
+    const theka = keherwa();
+    theka.ending = parseEnding('TiRaKiTa Dha', 2, 8);
+    const seq = new TaalSequencer(theka, 60, 0);
+    // Four cycles of 8 matras at one matra a second.
+    const { strokes, beats } = seq.advance(32 - 1e-6);
+    const lastTwo = (cycle: number) =>
+      strokes
+        .filter((s) => s.cycle === cycle && s.matra >= 6)
+        .map((s) => s.bol)
+        .join(' ');
+    expect(lastTwo(0)).toBe('Dhi Na');
+    expect(lastTwo(1)).toBe('Ti Ra Ki Ta Dha');
+    expect(lastTwo(2)).toBe('Dhi Na');
+    expect(lastTwo(3)).toBe('Ti Ra Ki Ta Dha');
+    expect(beats.filter((b) => b.varied).map((b) => `${b.cycle}:${b.matra}`)).toEqual(['1:6', '1:7', '3:6', '3:7']);
+    expect(beats.find((b) => b.cycle === 1 && b.matra === 6)!.bols).toEqual(['Ti', 'Ra', 'Ki', 'Ta']);
+    // The four strokes of TiRaKiTa share the matra evenly, with no drift into sam.
+    const tirakita = strokes.filter((s) => s.cycle === 1 && s.matra === 6).map((s) => s.time);
+    expect(tirakita).toEqual([14, 14.25, 14.5, 14.75]);
+    expect(strokes.find((s) => s.cycle === 2 && s.matra === 0)!.time).toBe(16);
   });
 });
 

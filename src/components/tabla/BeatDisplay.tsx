@@ -70,10 +70,26 @@ export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing,
 
   useEffect(() => {
     let current = -1;
-    const show = (matra: number, pulse: number, cycle: number) => {
+    /** Shows a cell's own bols again after an ending variation showed its bols there. */
+    const restore = () => {
+      for (const cell of cells.current) {
+        if (!cell?.classList.contains('is-varied')) continue;
+        cell.classList.remove('is-varied');
+      }
+    };
+    const show = (matra: number, pulse: number, cycle: number, beat?: BeatEvent) => {
       if (matra !== current) {
         cells.current[current]?.classList.remove('is-current');
-        cells.current[matra]?.classList.add('is-current');
+        const cell = cells.current[matra];
+        cell?.classList.add('is-current');
+        if (matra <= 0) restore();
+        // An ending variation plays other bols here: show what is heard.
+        if (cell && beat?.varied) {
+          cell.classList.add('is-varied');
+          // Preact leaves this span's contents alone (it renders it empty), so it's safe to fill here.
+          const alt = cell.querySelector<HTMLElement>('.matra__alt');
+          if (alt) alt.textContent = matraText(beat.bols);
+        }
         current = matra;
       }
       light.current?.style.setProperty('--pulse', pulse.toFixed(3));
@@ -107,7 +123,7 @@ export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing,
           const sub = (phase * pulses) % 1;
           // Each pulse flashes and fades over its first half; with reduced motion the light stays on.
           const pulse = reduceMotion ? 1 : Math.max(0, 1 - sub * 2);
-          show(beat.matra, pulse, beat.cycle);
+          show(beat.matra, pulse, beat.cycle, beat);
         }
       }
       frame = requestAnimationFrame(loop);
@@ -163,6 +179,7 @@ export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing,
                       </span>
                     )}
                     {showBols && <span class="matra__bols">{matraText(m.bols.map((b) => b.bol ?? 'S'))}</span>}
+                    {showBols && <span class="matra__bols matra__alt" aria-hidden="true" />}
                   </li>
                 );
               })}

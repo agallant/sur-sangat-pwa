@@ -5,7 +5,7 @@
  */
 
 import { THEKAS, makeTheka, type Theka, type ThekaSpec } from '../music/tabla/catalog';
-import { MAX_MATRAS, NotationError, parseTheka } from '../music/tabla/notation';
+import { MAX_MATRAS, NotationError, parseEnding, parseTheka } from '../music/tabla/notation';
 import { clampTempo } from '../music/tabla/tempo';
 import { DEFAULT_SETTINGS, sanitizeSettings, type AppSettings } from './settings';
 
@@ -32,6 +32,8 @@ export interface UserTheka {
   notation: string;
   markers: string[];
   defaultTempo: number;
+  /** Optional ending variation: bols for the last matras, played every `every` cycles. */
+  ending?: { notation: string; every: number };
   updatedAt: number;
 }
 
@@ -104,11 +106,13 @@ export function normalizeNotation(notation: string): string {
  * Why a user theka's notation can't be saved, or null if it can. The one check used by the editor,
  * by saving, and by loading and importing (via sanitizeUserTheka), so what saves also reloads.
  */
-export function userThekaProblem(notation: string, markers: readonly string[]): string | null {
+export function userThekaProblem(notation: string, markers: readonly string[], ending?: UserTheka['ending']): string | null {
   const n = normalizeNotation(notation);
   if (n.length > MAX_NOTATION_LENGTH) return `The bols are too long (at most ${MAX_NOTATION_LENGTH} characters)`;
+  if (ending && ending.notation.length > MAX_NOTATION_LENGTH) return `The ending is too long (at most ${MAX_NOTATION_LENGTH} characters)`;
   try {
-    parseTheka(n, [...markers]);
+    const parsed = parseTheka(n, [...markers]);
+    if (ending) parseEnding(normalizeNotation(ending.notation), ending.every, parsed.matras.length);
     return null;
   } catch (e) {
     return e instanceof NotationError ? e.message : 'The notation could not be read.';
@@ -127,6 +131,7 @@ export function toTheka(t: UserTheka): Theka {
     provenance: 'practice',
     defaultTempo: t.defaultTempo,
     note: 'Your own theka.',
+    ...(t.ending ? { ending: t.ending } : {}),
   };
   return makeTheka(spec);
 }
@@ -147,7 +152,9 @@ export function sanitizeUserTheka(v: unknown): UserTheka | Rejected {
   if (v.notation.length > MAX_NOTATION_LENGTH * 4) return { what, reason: 'its notation is too long' };
   if (!Array.isArray(v.markers) || !v.markers.every((m) => typeof m === 'string')) return { what, reason: 'its vibhag markers are missing' };
   const markers = v.markers.map((m: string) => m.trim());
-  const problem = userThekaProblem(v.notation, markers);
+  const ending = sanitizeEnding(v.ending);
+  if (ending === 'bad') return { what, reason: 'its ending variation is not readable' };
+  const problem = userThekaProblem(v.notation, markers, ending);
   if (problem) return { what, reason: problem.replace(/\.$/, '') };
   const theka: UserTheka = {
     id: typeof v.id === 'string' && /^u-[\w-]{1,64}$/.test(v.id) ? v.id : newId('u-'),
@@ -156,6 +163,7 @@ export function sanitizeUserTheka(v: unknown): UserTheka | Rejected {
     notation: normalizeNotation(v.notation),
     markers,
     defaultTempo: typeof v.defaultTempo === 'number' ? clampTempo(v.defaultTempo) : 100,
+    ...(ending ? { ending } : {}),
     updatedAt: typeof v.updatedAt === 'number' && Number.isFinite(v.updatedAt) ? v.updatedAt : Date.now(),
   };
   try {
@@ -164,6 +172,14 @@ export function sanitizeUserTheka(v: unknown): UserTheka | Rejected {
     return { what, reason: e instanceof NotationError ? e.message : 'its notation could not be read' };
   }
   return theka;
+}
+
+/** A stored ending: undefined when there is none, "bad" when it can't be read. */
+function sanitizeEnding(v: unknown): UserTheka['ending'] | 'bad' {
+  if (v === undefined || v === null) return undefined;
+  if (!isObject(v) || typeof v.notation !== 'string' || typeof v.every !== 'number') return 'bad';
+  if (v.notation.length > MAX_NOTATION_LENGTH * 4) return 'bad';
+  return { notation: normalizeNotation(v.notation), every: v.every };
 }
 
 export function isRejected(v: unknown): v is Rejected {

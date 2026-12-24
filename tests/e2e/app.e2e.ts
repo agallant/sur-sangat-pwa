@@ -693,3 +693,50 @@ describe('practice log and foot pedal', () => {
     await page.context().close();
   });
 });
+
+describe('theka editor', () => {
+  it('writes a theka with the bol buttons and an ending variation, and shows the ending as it plays', async () => {
+    const { page, errors } = await openApp(browser, PHONE, '#thekas');
+    await page.getByRole('button', { name: 'New theka' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('Short with ending');
+    const bols = page.getByLabel('Bols', { exact: true });
+    await bols.fill('');
+    const palette = page.getByRole('group', { name: 'Insert bols' });
+    for (const b of ['Dha', 'Dhin', 'Na']) await palette.getByRole('button', { name: b, exact: true }).click();
+    await palette.getByRole('button', { name: 'Accent ^' }).click();
+    await palette.getByRole('button', { name: 'Vibhag |' }).click();
+    await palette.getByRole('button', { name: 'Ta', exact: true }).click();
+    await palette.getByRole('button', { name: '+ same matra' }).click();
+    await palette.getByRole('button', { name: 'Ke', exact: true }).click();
+    for (const b of ['Tin', 'Na']) await palette.getByRole('button', { name: b, exact: true }).click();
+    expect(await bols.inputValue()).toBe('Dha Dhin Na^ | TaKe Tin Na');
+    await page.getByLabel('Vibhag markers').fill('X 0');
+
+    await page.getByRole('switch', { name: 'Ending variation' }).click();
+    await page.getByLabel('Ending bols').fill('TiRaKiTa Dha');
+    await page.getByRole('radio', { name: 'cycle', exact: true }).click();
+    await page.getByLabel('Suggested tempo (matras/min)').fill('200');
+    expect(await smallTapTargets(page)).toEqual([]);
+    expect(await horizontalOverflow(page)).toBe(0);
+    await page.getByRole('button', { name: 'Save theka' }).click();
+    await page.getByText('Saved "Short with ending".').waitFor();
+
+    await page.getByRole('button', { name: 'Use in studio' }).click();
+    await page.getByRole('button', { name: 'Play tabla' }).click();
+    await page.getByRole('button', { name: 'Stop tabla' }).waitFor({ timeout: 20_000 });
+    // The last two matras play the ending every cycle: the display shows its bols there.
+    await expect.poll(() => page.locator('.matra.is-varied .matra__alt').first().textContent(), { timeout: 5000 }).toMatch(/TiRaKiTa|Dha/);
+    await page.getByRole('button', { name: 'Stop tabla' }).click();
+    await expect.poll(() => page.locator('.matra.is-varied').count()).toBe(0);
+
+    // Its share link carries the ending, and shows it before anything is added.
+    await page.evaluate(() => (location.hash = '#thekas'));
+    await page.getByRole('button', { name: 'Share', exact: true }).click();
+    const link = await page.getByLabel('Link', { exact: true }).inputValue();
+    await page.goto(link);
+    await page.getByText('Ending, every cycle: TiRaKiTa Dha').waitFor();
+    await page.getByText('You already have this theka, as “Short with ending”.').waitFor();
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+});
