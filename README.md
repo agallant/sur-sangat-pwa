@@ -20,7 +20,7 @@ what's next is tracked here, honestly:
 | Presets (10 to start, up to 50), your own thekas, JSON backup and restore | ✅ Working |
 | Keyboard shortcuts (listed in Settings), browser tests at phone, tablet and desktop sizes | ✅ Working |
 | Keeps the screen on while playing (Screen Wake Lock: Safari on iOS 16.4+, home-screen app on iOS 18.4+), on by default | ✅ Working |
-| Fuller synthesized strokes (bayan glide, tanpura jawari) | Planned |
+| Synthesized sound, no recordings: adjustable bayan glide on Ge, shimmering dayan overtones, softer strokes darker, tanpura jawari swirl and pitch settle. No CC0 tabla recordings were found, so every sound is synthesized | ✅ Working |
 | Practice tools: gradual tempo increase, tap tempo, count-in, timer and log, foot pedal | Planned |
 | Lehra: an original practice melody (Yaman, Bhupali, Bhairav) for 6, 7, 8, 10, 12, 14 and 16 matras, in the chosen tuning | ✅ Working |
 | Carnatic talas, richer theka editing, sharing by link | Planned |

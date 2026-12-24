@@ -1,6 +1,6 @@
 import { engine, engineState, tabla } from '../../app/engine';
 import { DEFAULT_THEKA_ID, THEKAS, THEKA_GROUPS, thekaById } from '../../music/tabla/catalog';
-import { BAYAN_TUNE_LIMIT, TEEP_FORCED_BELOW_MIDI, teepActive, teepAvailable, tablaPitch, type TablaConfig } from '../../music/tabla/config';
+import { BAYAN_TUNE_LIMIT, TEEP_FORCED_BELOW_MIDI, bayanBendCents, teepActive, teepAvailable, tablaPitch, type TablaConfig } from '../../music/tabla/config';
 import { layaFor } from '../../music/tabla/tempo';
 import { noteLabel } from '../../music/tuning/pitch';
 import { reducedMotion } from '../../services/motion';
@@ -159,6 +159,15 @@ export function TablaPanel() {
             max={BAYAN_TUNE_LIMIT}
             onChange={(bayanTune) => update(() => ({ bayanTune: Math.round(bayanTune) }))}
             format={(v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} st · ${bayanHz.toFixed(0)} Hz`}
+          />
+          <Slider
+            label="Bayan glide (Ge)"
+            value={t.bayanGlide}
+            min={0}
+            max={100}
+            buttonStep={10}
+            onChange={(bayanGlide) => update(() => ({ bayanGlide: Math.round(bayanGlide) }))}
+            format={(v) => (v === 0 ? 'none' : `up ${Math.round(bayanBendCents(v))}¢`)}
           />
           <Switch
             label="Teep (tabla an octave higher)"
