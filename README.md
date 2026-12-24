@@ -19,7 +19,7 @@ what's next is tracked here, honestly:
 | Tabla: 60-entry theka library ([sources](docs/TAALS.md)), 10–600 matras/min, laya, dayan and bayan levels, teep, beat display | ✅ Working |
 | Presets (10 to start, up to 50), your own thekas, JSON backup and restore | ✅ Working |
 | Keyboard shortcuts (listed in Settings), browser tests at phone, tablet and desktop sizes | ✅ Working |
-| Keeps the screen on while playing (Screen Wake Lock; iOS 16.4 or later), on by default | ✅ Working |
+| Keeps the screen on while playing (Screen Wake Lock: Safari on iOS 16.4+, home-screen app on iOS 18.4+), on by default | ✅ Working |
 | Fuller synthesized strokes (bayan glide, tanpura jawari) | Planned |
 | Practice tools: gradual tempo increase, tap tempo, count-in, timer and log, foot pedal | Planned |
 | Lehra loops, Carnatic talas, richer theka editing, sharing by link | Planned |

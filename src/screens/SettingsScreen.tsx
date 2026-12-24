@@ -73,7 +73,7 @@ function Diagnostics() {
 }
 
 function keepAwakeText(on: boolean): string {
-  if (!screenWake.supported) return 'This browser can\'t keep the screen on. On iPhone and iPad it needs iOS 16.4 or later.';
+  if (!screenWake.supported) return 'This browser can\'t keep the screen on. On iPhone and iPad it needs iOS 16.4 or later in Safari, or 18.4 or later from the home screen.';
   if (!on) return 'Off: the screen dims and locks as usual. Playback carries on where the system allows it.';
   switch (wakeStatus.value) {
     case 'active':
