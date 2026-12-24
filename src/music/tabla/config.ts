@@ -14,6 +14,8 @@ export interface TablaConfig {
   bayan: number;
   /** Bayan tuning relative to its default, in semitones (−7 to +7). */
   bayanTune: number;
+  /** How far the bayan's "Ge" glides up as the hand presses the head, 0 (none) to 100. */
+  bayanGlide: number;
   /** Teep: the tabla an octave higher, for low tonics (C3–F#3). */
   teep: boolean;
   /** Natural variation in level, timing and pitch, 0 (machine-exact) to 100. */
@@ -30,6 +32,7 @@ export const DEFAULT_TABLA: TablaConfig = {
   dayan: 85,
   bayan: 80,
   bayanTune: 0,
+  bayanGlide: 30,
   teep: true,
   variation: 40,
   layaThresholds: [...DEFAULT_LAYA_THRESHOLDS],
@@ -37,6 +40,13 @@ export const DEFAULT_TABLA: TablaConfig = {
 };
 
 export const BAYAN_TUNE_LIMIT = 7;
+/** The "Ge" glide at full setting, in cents: a whole tone, a typical wrist press. */
+export const BAYAN_GLIDE_MAX_CENTS = 200;
+
+/** Cents the "Ge" glides up for a glide setting of 0–100. */
+export function bayanBendCents(glide: number): number {
+  return (Math.min(100, Math.max(0, glide)) / 100) * BAYAN_GLIDE_MAX_CENTS;
+}
 
 /** Teep is offered for tonics up to F#3, as on the reference device; above it, it is ignored. */
 export const TEEP_MAX_MIDI = 54;
@@ -58,6 +68,7 @@ export function sanitizeTabla(input: unknown, knownTheka: (id: string) => boolea
     dayan: num(o.dayan, d.dayan, 0, 100),
     bayan: num(o.bayan, d.bayan, 0, 100),
     bayanTune: Math.round(num(o.bayanTune, d.bayanTune, -BAYAN_TUNE_LIMIT, BAYAN_TUNE_LIMIT)),
+    bayanGlide: Math.round(num(o.bayanGlide, d.bayanGlide, 0, 100)),
     teep: typeof o.teep === 'boolean' ? o.teep : d.teep,
     variation: num(o.variation, d.variation, 0, 100),
     layaThresholds: sanitizeLayaThresholds(o.layaThresholds),

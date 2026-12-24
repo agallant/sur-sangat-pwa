@@ -3,7 +3,7 @@ import type { OfflineRenderer } from '../../audio/render/OfflineRenderer';
 import type { LookaheadClock, ScheduleTask } from '../../audio/scheduling/LookaheadClock';
 import type { Instrument } from '../../audio/types';
 import { BAYAN_STROKES, DAYAN_STROKES } from '../../music/tabla/bols';
-import { DEFAULT_TABLA, type TablaConfig } from '../../music/tabla/config';
+import { DEFAULT_TABLA, bayanBendCents, type TablaConfig } from '../../music/tabla/config';
 import type { ParsedTheka } from '../../music/tabla/notation';
 import { TaalSequencer, type BeatEvent, type StrokeEvent } from '../../music/tabla/sequencer';
 import { rng } from '../tanpura/synth';
@@ -22,10 +22,22 @@ const MAX_JITTER_S = 0.006;
 /** Time constant of the glide to a new playback rate when the drums are retuned. */
 const RETUNE_GLIDE_S = 0.03;
 
+/**
+ * Low-pass cutoff for a stroke played at `level` (1 is a full-strength stroke): a hand that
+ * strikes harder excites more of the head's upper modes, so softer strokes are darker, not just
+ * quieter. Full strength is left open (the buffers are voiced for it).
+ */
+export function toneCutoffHz(level: number): number {
+  const l = Math.min(1, Math.max(0, level));
+  return 1800 * 2 ** (l * 3.5);
+}
+
 type Drum = 'dayan' | 'bayan';
 
 interface Voice {
   source: AudioBufferSourceNode;
+  /** Softer strokes are darker as well as quieter. */
+  tone: BiquadFilterNode;
   gain: GainNode;
   bufferHz: number;
   detune: number;
@@ -116,8 +128,10 @@ export class TablaInstrument implements Instrument {
   }
 
   setConfig(config: TablaConfig): void {
+    const prev = this.config;
     this.config = config;
     if (!this.ctx) return;
+    if (prev.bayanGlide !== config.bayanGlide) this.scheduleRerender();
     this.applyMix();
     this.sequencer?.setTempo(config.tempo, (this.ctx as AudioContext).currentTime);
   }
@@ -197,12 +211,18 @@ export class TablaInstrument implements Instrument {
     const source = ctx.createBufferSource();
     source.buffer = sample.buffer;
     source.playbackRate.value = (targetHz / sample.hz) * detune;
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.Q.value = 0.5;
+    tone.frequency.value = Math.min(toneCutoffHz(level), ctx.sampleRate * 0.45);
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(Math.max(0, Math.min(1.2, level)), time);
-    source.connect(gain);
+    source.connect(tone);
+    tone.connect(gain);
     gain.connect(out);
     const voice: Voice = {
       source,
+      tone,
       gain,
       bufferHz: sample.hz,
       detune,
@@ -211,6 +231,7 @@ export class TablaInstrument implements Instrument {
     };
     source.start(time);
     source.onended = () => {
+      tone.disconnect();
       gain.disconnect();
       this.voices[drum].delete(voice);
     };
@@ -249,6 +270,7 @@ export class TablaInstrument implements Instrument {
     stopSource(v.source, Math.min(when, v.start));
     v.stopAt = Math.min(v.stopAt, v.start);
     this.voices[drum].delete(v);
+    v.tone.disconnect();
     v.gain.disconnect();
   }
 
@@ -286,12 +308,14 @@ export class TablaInstrument implements Instrument {
     const ctx = this.ctx;
     if (!ctx) return;
     const generation = ++this.renderGeneration;
-    const wanted: { stroke: StrokeKind; hz: number; variant: number; key: string }[] = [];
+    const wanted: { stroke: StrokeKind; hz: number; variant: number; bend: number; key: string }[] = [];
     for (const stroke of DAYAN_STROKES) {
-      for (let v = 0; v < STROKE_VARIANTS; v++) wanted.push({ stroke, hz: this.dayanHz, variant: v, key: `${stroke}:${this.dayanHz.toFixed(2)}:${v}` });
+      for (let v = 0; v < STROKE_VARIANTS; v++) wanted.push({ stroke, hz: this.dayanHz, variant: v, bend: 0, key: `${stroke}:${this.dayanHz.toFixed(2)}:${v}` });
     }
+    const bend = bayanBendCents(this.config.bayanGlide);
     for (const stroke of BAYAN_STROKES) {
-      for (let v = 0; v < STROKE_VARIANTS; v++) wanted.push({ stroke, hz: this.bayanHz, variant: v, key: `${stroke}:${this.bayanHz.toFixed(2)}:${v}` });
+      const b = stroke === 'ge' ? bend : 0;
+      for (let v = 0; v < STROKE_VARIANTS; v++) wanted.push({ stroke, hz: this.bayanHz, variant: v, bend: b, key: `${stroke}:${this.bayanHz.toFixed(2)}:${b.toFixed(0)}:${v}` });
     }
     // Hold on to every buffer this bank needs before rendering: inserting new ones can evict
     // older entries from the cache, and the bank must not lose them.
@@ -306,7 +330,7 @@ export class TablaInstrument implements Instrument {
     const missing = wanted.filter((w) => !retained.has(w.key));
     if (missing.length > 0) {
       const data = await this.renderer.render(
-        missing.map((w) => ({ stroke: w.stroke, hz: w.hz, sampleRate: ctx.sampleRate, seed: 101 + w.variant * 7919 + w.stroke.charCodeAt(0) * 31 })),
+        missing.map((w) => ({ stroke: w.stroke, hz: w.hz, bend: w.bend, sampleRate: ctx.sampleRate, seed: 101 + w.variant * 7919 + w.stroke.charCodeAt(0) * 31 })),
       );
       missing.forEach((w, i) => {
         const samples = data[i]!;
