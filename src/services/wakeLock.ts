@@ -97,7 +97,8 @@ export class ScreenWakeLock {
         this.set('active');
       } catch {
         // Refused: low battery mode, a permissions policy, or a page that isn't visible yet.
-        this.set('refused');
+        // Not worth reporting if playback stopped while the request was pending.
+        if (this.wanted) this.set('refused');
       } finally {
         this.requesting = null;
       }

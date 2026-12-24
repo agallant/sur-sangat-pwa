@@ -295,7 +295,19 @@ export class TanpuraInstrument implements Instrument {
     const tunings = tuneStrings(this.saHz, this.config.firstString, this.temperament);
     const jawari = this.config.jawari / 100;
     const keyFor = (hz: number, i: number) => `${i}:${hz.toFixed(2)}:${jawari.toFixed(2)}`;
-    const missing = tunings.filter((t) => t.hz !== null && !this.cache.has(keyFor(t.hz, t.index)));
+    // Hold on to every buffer this bank needs before rendering: inserting new ones can evict
+    // older entries from the cache, and the bank must not lose them.
+    const retained = new Map<number, AudioBuffer>();
+    for (const t of tunings) {
+      if (t.hz === null) continue;
+      const key = keyFor(t.hz, t.index);
+      const hit = this.cache.get(key);
+      if (hit) {
+        retained.set(t.index, hit);
+        this.remember(key, hit);
+      }
+    }
+    const missing = tunings.filter((t) => t.hz !== null && !retained.has(t.index));
     if (missing.length > 0) {
       const data = await this.renderer.render(
         missing.map((t) => ({
@@ -312,6 +324,7 @@ export class TanpuraInstrument implements Instrument {
         const buffer = ctx.createBuffer(1, samples.length, ctx.sampleRate);
         buffer.copyToChannel(samples as Float32Array<ArrayBuffer>, 0);
         this.remember(keyFor(t.hz!, t.index), buffer);
+        retained.set(t.index, buffer);
       });
     }
     // A newer render started while this one ran: let it decide, unless there is nothing to play
@@ -319,7 +332,7 @@ export class TanpuraInstrument implements Instrument {
     if (generation !== this.renderGeneration && this.ready) return;
     this.bank = tunings.map((t) => {
       if (t.hz === null) return null;
-      const buffer = this.cache.get(keyFor(t.hz, t.index));
+      const buffer = retained.get(t.index);
       return buffer ? { buffer, hz: t.hz } : null;
     });
   }

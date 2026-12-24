@@ -110,6 +110,22 @@ describe('ScreenWakeLock', () => {
     f.resolveAll();
     await flush();
     expect(w.status).toBe('off');
+    expect(f.sentinels[0]!.released).toBe(true);
+  });
+
+  it('does not report a refusal that arrives after playback stopped', async () => {
+    let reject: (e: Error) => void = () => {};
+    const host: WakeLockHost = {
+      wakeLock: { request: () => new Promise((_, r) => (reject = r)) },
+      isVisible: () => true,
+      onVisibilityChange: () => {},
+    };
+    const w = new ScreenWakeLock(host);
+    w.setWanted(true);
+    w.setWanted(false);
+    reject(new Error('NotAllowedError'));
+    await flush();
+    expect(w.status).toBe('off');
   });
 
   it('reports a refusal', async () => {
