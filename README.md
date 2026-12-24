@@ -22,7 +22,8 @@ what's next is tracked here, honestly:
 | Keeps the screen on while playing (Screen Wake Lock: Safari on iOS 16.4+, home-screen app on iOS 18.4+), on by default | ✅ Working |
 | Fuller synthesized strokes (bayan glide, tanpura jawari) | Planned |
 | Practice tools: gradual tempo increase, tap tempo, count-in, timer and log, foot pedal | Planned |
-| Lehra loops, Carnatic talas, richer theka editing, sharing by link | Planned |
+| Theka editor: bol buttons for writing on a phone (with accents, soft bols and several bols per matra), and an ending variation that replaces the last matras every 1, 2, 4 or 8 cycles, shown in the beat display as it plays | ✅ Working |
+| Lehra loops, Carnatic talas, sharing by link | Planned |
 
 ## Install it on your phone or tablet
 

@@ -105,7 +105,9 @@ export function saveUserTheka(theka: Omit<UserTheka, 'id' | 'updatedAt'> & { id?
     markers: theka.markers.map((m) => m.trim()),
     updatedAt: Date.now(),
   };
-  const problem = userThekaProblem(entry.notation, entry.markers);
+  if (theka.ending) entry.ending = { notation: normalizeNotation(theka.ending.notation), every: theka.ending.every };
+  else delete entry.ending;
+  const problem = userThekaProblem(entry.notation, entry.markers, entry.ending);
   if (problem) throw new NotationError(problem);
   setLibrary({
     ...lib,

@@ -35,7 +35,20 @@ export interface Vibhag {
   matras: Matra[];
 }
 
+/**
+ * A variation on the end of the cycle, as a player varies the approach to sam: its matras replace
+ * the last ones of the theka on every `every`-th cycle (2: cycles 2, 4, 6…).
+ */
+export interface Ending {
+  matras: Matra[];
+  every: number;
+}
+
+export const ENDING_EVERY_CHOICES = [1, 2, 4, 8] as const;
+
 export interface ParsedTheka {
+  /** The optional ending variation. */
+  ending?: Ending;
   vibhags: Vibhag[];
   /** All matras in order (the vibhags flattened). */
   matras: Matra[];
@@ -133,4 +146,23 @@ export function formatTheka(theka: ParsedTheka): string {
         .join(' '),
     )
     .join(' | ');
+}
+
+/**
+ * Parses an ending variation for a theka of `cycleLength` matras: matras as in a theka ("|" is
+ * allowed and ignored), no more than the cycle holds. Throws NotationError with a readable message.
+ */
+export function parseEnding(notation: string, every: number, cycleLength: number): Ending {
+  const words = notation.split(/[\s|]+/).filter((w) => w !== '');
+  if (words.length === 0) throw new NotationError('The ending needs at least one matra');
+  if (words.length > cycleLength) throw new NotationError(`The ending has ${words.length} matras but the cycle only ${cycleLength}`);
+  if (!(ENDING_EVERY_CHOICES as readonly number[]).includes(every)) throw new NotationError('The ending plays every 1, 2, 4 or 8 cycles');
+  const matras = words.map((w) => parseMatra(w));
+  if (matras.every((m) => m.bols.every((b) => b.bol === null))) throw new NotationError('The ending has no strokes');
+  return { matras, every };
+}
+
+/** Writes an ending back as notation. */
+export function formatEnding(ending: Ending): string {
+  return formatTheka({ vibhags: [{ marker: 'X', matras: ending.matras }], matras: ending.matras, vibhagStarts: [0] });
 }

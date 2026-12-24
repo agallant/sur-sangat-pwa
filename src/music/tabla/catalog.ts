@@ -10,7 +10,7 @@
  * compositions. docs/TAALS.md lists every entry with its source and caveats.
  */
 
-import { parseTheka, type ParsedTheka } from './notation';
+import { parseEnding, parseTheka, type ParsedTheka } from './notation';
 
 export type Provenance = 'traditional' | 'practice';
 
@@ -30,6 +30,8 @@ export interface ThekaSpec {
   /** A comfortable starting tempo, in matras per minute. */
   defaultTempo: number;
   note?: string;
+  /** An ending variation: bols for the last matras, played every `every` cycles. */
+  ending?: { notation: string; every: number };
 }
 
 export interface Theka extends ThekaSpec {
@@ -131,7 +133,9 @@ export const THEKA_SPECS: readonly ThekaSpec[] = [
 ];
 
 function build(spec: ThekaSpec): Theka {
-  return { ...spec, parsed: parseTheka(spec.notation, spec.markers) };
+  const parsed = parseTheka(spec.notation, spec.markers);
+  if (spec.ending) parsed.ending = parseEnding(spec.ending.notation, spec.ending.every, parsed.matras.length);
+  return { ...spec, parsed };
 }
 
 export const THEKAS: readonly Theka[] = THEKA_SPECS.map(build);

@@ -31,6 +31,24 @@ const myTheka: UserTheka = {
 
 const builtIn = thekaChecker([]);
 
+describe('user thekas with an ending variation', () => {
+  it('keeps a valid ending through a reload and plays it', () => {
+    const withEnding = { ...myTheka, ending: { notation: 'TiRaKiTa   Dha', every: 4 } };
+    const back = sanitizeUserTheka(JSON.parse(JSON.stringify(withEnding)));
+    if (isRejected(back)) throw new Error(back.reason);
+    expect(back.ending).toEqual({ notation: 'TiRaKiTa Dha', every: 4 });
+    expect(toTheka(back).parsed.ending!.matras).toHaveLength(2);
+  });
+
+  it('refuses a theka whose ending cannot play, with the reason', () => {
+    const bad = sanitizeUserTheka({ ...myTheka, ending: { notation: 'Dha Zap', every: 2 } });
+    expect(isRejected(bad) && bad.reason).toMatch(/Unknown bol "Zap"/);
+    const garbled = sanitizeUserTheka({ ...myTheka, ending: 'Dha' });
+    expect(isRejected(garbled) && garbled.reason).toMatch(/ending variation is not readable/);
+    expect(userThekaProblem(myTheka.notation, myTheka.markers, { notation: 'Dha', every: 5 })).toMatch(/every 1, 2, 4 or 8/);
+  });
+});
+
 describe('starter presets', () => {
   it('gives ten valid presets that use built-in thekas', () => {
     const presets = starterPresets();

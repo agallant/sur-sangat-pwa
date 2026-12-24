@@ -1,6 +1,6 @@
 import type { Browser, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { appUrl, launch, openApp } from './browser';
+import { appUrl, horizontalOverflow, launch, openApp, smallTapTargets } from './browser';
 
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
@@ -188,6 +188,45 @@ describe('tuning and screen', () => {
     await page.waitForTimeout(300);
     expect(await locks()).toBe(0);
     await page.getByRole('button', { name: 'Stop tanpura' }).click();
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+});
+
+describe('theka editor', () => {
+  it('writes a theka with the bol buttons and an ending variation, and shows the ending as it plays', async () => {
+    const { page, errors } = await openApp(browser, PHONE, '#thekas');
+    await page.getByRole('button', { name: 'New theka' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('Short with ending');
+    const bols = page.getByLabel('Bols', { exact: true });
+    await bols.fill('');
+    const palette = page.getByRole('group', { name: 'Insert bols' });
+    for (const b of ['Dha', 'Dhin', 'Na']) await palette.getByRole('button', { name: b, exact: true }).click();
+    await palette.getByRole('button', { name: 'Accent ^' }).click();
+    await palette.getByRole('button', { name: 'Vibhag |' }).click();
+    await palette.getByRole('button', { name: 'Ta', exact: true }).click();
+    await palette.getByRole('button', { name: '+ same matra' }).click();
+    await palette.getByRole('button', { name: 'Ke', exact: true }).click();
+    for (const b of ['Tin', 'Na']) await palette.getByRole('button', { name: b, exact: true }).click();
+    expect(await bols.inputValue()).toBe('Dha Dhin Na^ | TaKe Tin Na');
+    await page.getByLabel('Vibhag markers').fill('X 0');
+
+    await page.getByRole('switch', { name: 'Ending variation' }).click();
+    await page.getByLabel('Ending bols').fill('TiRaKiTa Dha');
+    await page.getByRole('radio', { name: 'cycle', exact: true }).click();
+    await page.getByLabel('Suggested tempo (matras/min)').fill('200');
+    expect(await smallTapTargets(page)).toEqual([]);
+    expect(await horizontalOverflow(page)).toBe(0);
+    await page.getByRole('button', { name: 'Save theka' }).click();
+    await page.getByText('Saved "Short with ending".').waitFor();
+
+    await page.getByRole('button', { name: 'Use in studio' }).click();
+    await page.getByRole('button', { name: 'Play tabla' }).click();
+    await page.getByRole('button', { name: 'Stop tabla' }).waitFor({ timeout: 20_000 });
+    // The last two matras play the ending every cycle: the display shows its bols there.
+    await expect.poll(() => page.locator('.matra.is-varied .matra__alt').first().textContent(), { timeout: 5000 }).toMatch(/TiRaKiTa|Dha/);
+    await page.getByRole('button', { name: 'Stop tabla' }).click();
+    await expect.poll(() => page.locator('.matra.is-varied').count()).toBe(0);
     expect(errors).toEqual([]);
     await page.context().close();
   });
