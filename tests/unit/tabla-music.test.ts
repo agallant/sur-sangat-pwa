@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { resolveStrokes } from '../../src/music/tabla/bols';
 import { THEKAS, THEKA_GROUPS, THEKA_SPECS, thekaById } from '../../src/music/tabla/catalog';
-import { DEFAULT_TABLA, sanitizeTabla, tablaPitch, teepAvailable } from '../../src/music/tabla/config';
+import { DEFAULT_TABLA, sanitizeTabla, tablaPitch, teepActive, teepAvailable } from '../../src/music/tabla/config';
 import { NotationError, formatTheka, parseMatra, parseTheka } from '../../src/music/tabla/notation';
 import { TaalSequencer, type StrokeEvent } from '../../src/music/tabla/sequencer';
 import {
@@ -13,7 +13,7 @@ import {
   layaRange,
   sanitizeLayaThresholds,
 } from '../../src/music/tabla/tempo';
-import { tonicHz } from '../../src/music/tuning/pitch';
+import { ratioToCents, tonicHz, type Tuning } from '../../src/music/tuning/pitch';
 
 const TEEN = parseTheka('Dha Dhin Dhin Dha | Dha Dhin Dhin Dha | Dha Tin Tin Ta | Ta Dhin Dhin Dha', ['X', '2', '0', '3']);
 
@@ -312,27 +312,41 @@ describe('TaalSequencer', () => {
 });
 
 describe('tabla config and pitch', () => {
+  const at = (tonic: number, extra: Partial<Tuning> = {}): Tuning => ({ tonic, cents: 0, referenceA4: 440, temperament: 'just', ...extra });
+
   it('tunes the dayan to Sa, an octave up with teep for low tonics', () => {
     const c3 = tonicHz(48);
-    expect(tablaPitch(48, 0, false, 0).dayanHz).toBeCloseTo(c3, 6);
-    expect(tablaPitch(48, 0, true, 0).dayanHz).toBeCloseTo(c3 * 2, 6);
+    expect(tablaPitch(at(48), false, 0).dayanHz).toBeCloseTo(c3, 6);
+    expect(tablaPitch(at(48), true, 0).dayanHz).toBeCloseTo(c3 * 2, 6);
     // Above F#3, teep doesn't apply.
     expect(teepAvailable(54)).toBe(true);
     expect(teepAvailable(55)).toBe(false);
-    expect(tablaPitch(60, 0, true, 0).dayanHz).toBeCloseTo(tonicHz(60), 6);
+    expect(tablaPitch(at(60), true, 0).dayanHz).toBeCloseTo(tonicHz(60), 6);
+  });
+
+  it('always plays an octave up below C3', () => {
+    expect(teepActive(47, false)).toBe(true);
+    expect(tablaPitch(at(45), false, 0).dayanHz).toBeCloseTo(220, 6); // A2 → A3
+    expect(teepActive(48, false)).toBe(false);
+  });
+
+  it('follows the concert pitch', () => {
+    expect(tablaPitch(at(57, { referenceA4: 432 }), false, 0).dayanHz).toBeCloseTo(216, 6);
   });
 
   it('keeps the bayan in the bass register near Pa, and follows its tuning', () => {
-    for (let midi = 48; midi <= 66; midi++) {
-      const { dayanHz, bayanHz } = tablaPitch(midi, 0, true, 0);
+    for (let midi = 45; midi <= 71; midi++) {
+      const { dayanHz, bayanHz } = tablaPitch(at(midi), true, 0);
       expect(bayanHz).toBeGreaterThanOrEqual(70);
       expect(bayanHz).toBeLessThan(140);
       // Pa of the dayan, in some octave.
       const octaves = Math.log2((dayanHz * 1.5) / bayanHz);
       expect(octaves).toBeCloseTo(Math.round(octaves), 9);
     }
-    const base = tablaPitch(49, 0, true, 0).bayanHz;
-    expect(tablaPitch(49, 0, true, 2).bayanHz / base).toBeCloseTo(2 ** (2 / 12), 9);
+    const base = tablaPitch(at(49), true, 0).bayanHz;
+    expect(tablaPitch(at(49), true, 2).bayanHz / base).toBeCloseTo(2 ** (2 / 12), 9);
+    const equal = tablaPitch(at(49, { temperament: 'equal' }), true, 0).bayanHz;
+    expect(ratioToCents(base / equal)).toBeCloseTo(1.955, 2); // a just fifth is 2¢ wider
   });
 
   it('sanitizes stored config, falling back per field', () => {
