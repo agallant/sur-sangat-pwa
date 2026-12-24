@@ -39,6 +39,39 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { keys: [','], action: 'pitch-down', description: 'Pitch (Sa) down a semitone' },
 ];
 
+/** What a foot pedal can do: the transport, tempo and pitch shortcuts. */
+export const PEDAL_ACTIONS: readonly ShortcutAction[] = [
+  'play-pause',
+  'stop-all',
+  'toggle-tabla',
+  'toggle-tanpura',
+  'tempo-up-coarse',
+  'tempo-down-coarse',
+  'tempo-up',
+  'tempo-down',
+  'pitch-up',
+  'pitch-down',
+  'mute',
+];
+
+export const ACTION_LABEL: Record<ShortcutAction, string> = Object.fromEntries(SHORTCUTS.map((s) => [s.action, s.description])) as Record<
+  ShortcutAction,
+  string
+>;
+
+/**
+ * Keys that Bluetooth page-turner pedals send. Most send Page Up / Page Down; some send the arrow
+ * keys. The first pedal (left, or "previous page") is any of the first set.
+ */
+export const PEDAL_LEFT_KEYS = ['PageUp', 'ArrowLeft', 'ArrowUp'];
+export const PEDAL_RIGHT_KEYS = ['PageDown', 'ArrowRight', 'ArrowDown'];
+
+export interface PedalMapping {
+  on: boolean;
+  left: ShortcutAction;
+  right: ShortcutAction;
+}
+
 const BY_KEY: Record<string, ShortcutAction> = {
   ' ': 'play-pause',
   Escape: 'stop-all',
@@ -74,16 +107,31 @@ export interface KeyInfo {
 const TYPING_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 /** Controls where Space (and Esc, in a menu) already do something. */
 const ACTIVATING_TAGS = new Set(['BUTTON', 'A', 'SUMMARY']);
+/** Controls where the arrow keys already move something. */
+const ARROW_ROLES = new Set(['radio', 'slider', 'spinbutton', 'tab', 'menuitem', 'option']);
 const ACTIVATING_ROLES = new Set(['button', 'switch', 'checkbox', 'radio', 'tab', 'menuitem', 'option', 'slider', 'spinbutton']);
 
-/** The action for a key press, or null to leave the key to the browser. */
-export function shortcutFor(e: KeyInfo): ShortcutAction | null {
+/**
+ * The action for a key press, or null to leave the key to the browser. With a foot pedal on, the
+ * keys pedals send (Page Up/Down, arrows) do what the pedal is set to, except in a text field or
+ * on a slider, where the arrows keep their usual job.
+ */
+export function shortcutFor(e: KeyInfo, pedal?: PedalMapping): ShortcutAction | null {
   if (e.ctrlKey || e.metaKey || e.altKey) return null;
   if (e.targetEditable || (e.targetTag && TYPING_TAGS.has(e.targetTag))) return null;
-  const action = BY_KEY[e.key] ?? null;
+  const pedalAction = !pedal?.on
+    ? null
+    : PEDAL_LEFT_KEYS.includes(e.key)
+      ? pedal.left
+      : PEDAL_RIGHT_KEYS.includes(e.key)
+        ? pedal.right
+        : null;
+  if (pedalAction && e.key.startsWith('Arrow') && e.targetRole && ARROW_ROLES.has(e.targetRole)) return null;
+  const action = pedalAction ?? BY_KEY[e.key] ?? null;
   if (!action) return null;
   const onControl = (e.targetTag && ACTIVATING_TAGS.has(e.targetTag)) || (e.targetRole && ACTIVATING_ROLES.has(e.targetRole));
-  if (action === 'play-pause' && onControl) return null;
+  // Space activates a focused control; a pedal press is never a click, so it always counts.
+  if (action === 'play-pause' && onControl && !pedalAction) return null;
   // Holding a transport key shouldn't start and stop over and over; tempo and pitch may repeat.
   if (e.repeat && (action === 'play-pause' || action === 'stop-all' || action === 'mute' || action.startsWith('toggle-'))) return null;
   return action;

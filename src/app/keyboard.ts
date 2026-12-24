@@ -69,7 +69,7 @@ function onKeyDown(e: KeyboardEvent): void {
     targetTag: target?.tagName,
     targetEditable: target?.isContentEditable ?? false,
     targetRole: target?.getAttribute('role') ?? null,
-  });
+  }, settings.peek().pedal);
   if (!action) return;
   // Esc always stops everything, wherever the focus is: it's the key to reach for when sound has to
   // stop now. The app's <details> are disclosure sections left open on purpose, not menus, and the

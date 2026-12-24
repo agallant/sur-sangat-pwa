@@ -1,3 +1,4 @@
+import { PEDAL_ACTIONS, type PedalMapping } from '../app/shortcuts';
 import { thekaById } from '../music/tabla/catalog';
 import { DEFAULT_TABLA, sanitizeTabla, type TablaConfig } from '../music/tabla/config';
 import { DEFAULT_TANPURA, sanitizeTanpura, type TanpuraConfig } from '../music/tanpura/config';
@@ -45,7 +46,15 @@ export interface AppSettings {
     /** Stop playing when the app goes to the background (default: keep playing). */
     pauseWhenHidden: boolean;
   };
+  /** A Bluetooth page-turner foot pedal. */
+  pedal: PedalMapping;
+  practice: {
+    /** Minutes to practise per session; 0 for no goal. */
+    goalMinutes: number;
+  };
 }
+
+export const GOAL_MAX_MINUTES = 180;
 
 export const DEFAULT_SETTINGS: AppSettings = {
   version: SETTINGS_VERSION,
@@ -56,6 +65,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   tabla: { ...DEFAULT_TABLA, mix: { volume: 85, muted: false } },
   display: { layout: 'auto', motion: 'system' },
   audio: { latency: 'playback', pauseWhenHidden: false },
+  pedal: { on: false, left: 'play-pause', right: 'toggle-tabla' },
+  practice: { goalMinutes: 0 },
 };
 
 type Json = Record<string, unknown>;
@@ -116,6 +127,14 @@ export function sanitizeSettings(input: unknown, knownTheka: (id: string) => boo
     audio: {
       latency: readEnum(audio.latency, ['interactive', 'balanced', 'playback'] as const, d.audio.latency),
       pauseWhenHidden: readBool(audio.pauseWhenHidden, d.audio.pauseWhenHidden),
+    },
+    pedal: {
+      on: readBool(section(o.pedal).on, d.pedal.on),
+      left: readEnum(section(o.pedal).left, PEDAL_ACTIONS, d.pedal.left),
+      right: readEnum(section(o.pedal).right, PEDAL_ACTIONS, d.pedal.right),
+    },
+    practice: {
+      goalMinutes: Math.round(readNumber(section(o.practice).goalMinutes, d.practice.goalMinutes, 0, GOAL_MAX_MINUTES)),
     },
   };
 }

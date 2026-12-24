@@ -141,3 +141,69 @@ describe('offline', () => {
     await context.close();
   });
 });
+
+describe('practice log and foot pedal', () => {
+  it('shows logged sessions and the week, exports and clears them', async () => {
+    const context = await browser.newContext(PHONE);
+    const now = Date.now();
+    await context.addInitScript((t: number) => {
+      if (localStorage.getItem('sursangat:practice') === null) {
+        localStorage.setItem(
+          'sursangat:practice',
+          JSON.stringify([
+            { start: t - 26 * 3600e3, seconds: 900, thekas: ['Ektaal'], tempoMin: 40, tempoMax: 40 },
+            { start: t - 3600e3, seconds: 1500, thekas: ['Teentaal', 'Jhaptaal'], tempoMin: 100, tempoMax: 160 },
+          ]),
+        );
+      }
+    }, now);
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(appUrl() + '#practice');
+    await page.getByRole('heading', { name: 'Sessions' }).waitFor();
+    await page.getByText('Teentaal, Jhaptaal · 100–160').waitFor();
+    await page.getByText('Ektaal · 40').waitFor();
+    expect(await page.locator('.week__day').count()).toBe(7);
+    expect(await page.locator('dt:has-text("Streak") + dd').textContent()).toMatch(/days? /);
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export CSV' }).click();
+    expect((await download).suggestedFilename()).toMatch(/^sursangat-practice-\d{4}-\d\d-\d\d\.csv$/);
+    await page.getByRole('button', { name: 'Clear log…' }).click();
+    await page.getByRole('button', { name: 'Delete all sessions' }).click();
+    await page.getByText('No sessions yet.').waitFor();
+    expect(await page.evaluate(() => localStorage.getItem('sursangat:practice'))).toBe('[]');
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  it('times the session in the top bar while playing', async () => {
+    const { page, errors } = await openApp(browser, PHONE);
+    await page.getByRole('button', { name: 'Play tanpura' }).click();
+    await page.getByRole('button', { name: 'Stop tanpura' }).waitFor({ timeout: 20_000 });
+    await expect.poll(() => page.locator('.practice-link__clock').textContent(), { timeout: 5000 }).toMatch(/^0:0[1-9]$/);
+    await page.getByRole('button', { name: 'Stop tanpura' }).click();
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
+  it('plays and stops from a page-turner pedal once turned on', async () => {
+    const { page, errors } = await openApp(browser, { viewport: { width: 1024, height: 768 } }, '#settings');
+    await page.getByRole('switch', { name: /Use a foot pedal/ }).click();
+    await page.getByLabel(/Right pedal/).selectOption('toggle-tanpura');
+    await page.evaluate(() => (location.hash = ''));
+    await page.locator('#master-title').waitFor();
+    await page.locator('body').click({ position: { x: 2, y: 2 } });
+    await page.keyboard.press('PageDown');
+    await page.getByRole('button', { name: 'Stop tanpura' }).waitFor({ timeout: 20_000 });
+    await page.keyboard.press('PageDown');
+    await page.getByRole('button', { name: 'Play tanpura' }).waitFor();
+    // The left pedal defaults to play/pause everything.
+    await page.keyboard.press('PageUp');
+    await page.getByRole('button', { name: 'Pause all' }).waitFor({ timeout: 20_000 });
+    await page.keyboard.press('PageUp');
+    await page.getByRole('button', { name: 'Play all' }).waitFor();
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+});

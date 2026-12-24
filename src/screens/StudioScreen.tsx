@@ -5,6 +5,8 @@ import { PresetsPanel } from '../components/presets/PresetsPanel';
 import { TablaPanel } from '../components/tabla/TablaPanel';
 import { TanpuraPanel } from '../components/tanpura/TanpuraPanel';
 import { engine, engineState } from '../app/engine';
+import { goalReached, sessionSeconds } from '../app/practice';
+import { formatClock } from '../state/practice';
 import { online } from '../services/platform';
 import { applyUpdate, updateReady } from '../pwa/register';
 import { settings, settingsSaved, updateSettings } from '../state/store';
@@ -24,6 +26,19 @@ function RecoveryBanner() {
       <button type="button" class="btn btn--primary" onClick={() => void engine.recover()}>
         Resume audio
       </button>
+    </div>
+  );
+}
+
+function GoalBanner() {
+  const goal = settings.value.practice.goalMinutes;
+  if (!goalReached.value || goal === 0) return null;
+  return (
+    <div class="banner banner--good" role="status">
+      <span>Goal reached: {goal} minutes of practice this session.</span>
+      <a class="btn" href="#practice">
+        See practice
+      </a>
     </div>
   );
 }
@@ -111,12 +126,16 @@ export function StudioScreen() {
         <div class="topbar__right">
           {!online.value && <span class="badge badge--offline">Offline</span>}
           {!settingsSaved.value && <span class="badge badge--error">Settings not saved</span>}
+          <a class="btn practice-link" href="#practice" aria-label={sessionSeconds.value > 0 ? `Practice, session ${formatClock(sessionSeconds.value)}` : 'Practice'}>
+            {sessionSeconds.value > 0 ? <span class="practice-link__clock">{formatClock(sessionSeconds.value)}</span> : 'Practice'}
+          </a>
           <a class="btn" href="#settings">
             Settings
           </a>
         </div>
       </header>
       <UpdateBanner />
+      <GoalBanner />
       <RecoveryBanner />
       <main class="studio">
         <MasterStrip />
