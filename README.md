@@ -49,9 +49,9 @@ Chromium at seven sizes, from a 360 px phone to a desktop, portrait and landscap
 every screen fits with no sideways scrolling, that tap targets are at least 44 × 44 px, that there
 are no console errors, that both instruments play and fall silent on Stop all, that the beat
 display follows the tabla, that keyboard shortcuts work, and that the app opens and plays offline.
-They need a Playwright Chromium (`npx playwright install chromium`, once), so CI's `npm test`
-doesn't run them. To use a Chromium that's already installed instead, give its path:
-`CHROMIUM_PATH=/path/to/chromium npm run test:e2e`.
+They need a Playwright Chromium (`npx playwright install chromium`, once per Playwright version,
+so again after an upgrade), so CI's `npm test` doesn't run them. To use a Chromium that's already
+installed instead, give its path: `CHROMIUM_PATH=/path/to/chromium npm run test:e2e`.
 
 ### Keyboard shortcuts
 

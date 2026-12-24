@@ -1,7 +1,7 @@
 // Renders scripts/icon.svg to the PNG icons in public/icons. Run by hand after changing the
 // artwork; the PNGs are committed, so neither the build nor CI runs this.
 //
-//   npx playwright install chromium   # once: Playwright's browser (the package is a dev dependency)
+//   npx playwright install chromium   # once, and again after each Playwright upgrade (the package is a dev dependency)
 //   node scripts/render-icons.mjs
 import { readFileSync, copyFileSync } from 'node:fs';
 import { chromium } from 'playwright';
