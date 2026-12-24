@@ -57,7 +57,8 @@ jobs:
         run: .github/scripts/run-script.sh test
 
       # Optional: browser tests in a "test:e2e" script, run when the project has one. When the
-      # project depends on Playwright, its own version installs the Chromium it drives.
+      # project depends on Playwright, its own version installs the browsers it drives: Chromium
+      # (headless shell) and WebKit, Safari's engine.
       - name: Install browser for browser tests
         id: e2e
         if: steps.setup.outputs.has-project == 'true'
@@ -69,10 +70,10 @@ jobs:
           echo "run=true" >> "$GITHUB_OUTPUT"
           if node -e 'const p=require("./package.json"); process.exit({...p.dependencies,...p.devDependencies}.playwright?0:1)'; then
             case "$(.github/scripts/pm.sh)" in
-              npm) npx --no-install playwright install --with-deps --only-shell chromium ;;
-              bun) bun x playwright install --with-deps --only-shell chromium ;;
-              pnpm) pnpm exec playwright install --with-deps --only-shell chromium ;;
-              yarn) yarn exec playwright install --with-deps --only-shell chromium ;;
+              npm) npx --no-install playwright install --with-deps --only-shell chromium webkit ;;
+              bun) bun x playwright install --with-deps --only-shell chromium webkit ;;
+              pnpm) pnpm exec playwright install --with-deps --only-shell chromium webkit ;;
+              yarn) yarn exec playwright install --with-deps --only-shell chromium webkit ;;
             esac
           fi
 
