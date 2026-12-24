@@ -198,13 +198,41 @@ describe('practice tools', () => {
     const { page, errors } = await openApp(browser, PHONE);
     const tap = page.getByRole('button', { name: 'Tap tempo' });
     for (let i = 0; i < 5; i++) {
-      await tap.dispatchEvent('pointerdown');
+      await tap.dispatchEvent('pointerdown', { button: 0, isPrimary: true, pointerType: 'touch' });
       await page.waitForTimeout(500);
     }
     const tempo = Number(await page.locator('.tempo__number').first().textContent());
     // Five taps half a second apart: 120, give or take the browser's timer jitter.
     expect(tempo).toBeGreaterThan(108);
     expect(tempo).toBeLessThan(132);
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
+  it('counts one tap per press, from touch, mouse, keyboard or a click alone, and nothing else', async () => {
+    const { page, errors } = await openApp(browser, PHONE);
+    const tap = page.getByRole('button', { name: 'Tap tempo' });
+    const hint = page.locator('.tempo__tap .note');
+    // A second finger and a right-click don't count.
+    await tap.dispatchEvent('pointerdown', { button: 0, isPrimary: false, pointerType: 'touch' });
+    await tap.dispatchEvent('pointerdown', { button: 2, isPrimary: true, pointerType: 'mouse' });
+    expect(await hint.textContent()).toBe('Tap on the beat a few times');
+    // A real mouse click is one tap (its pointerdown), not two.
+    await tap.click();
+    await expect.poll(() => hint.textContent()).toBe('Keep tapping on the beat');
+    // Holding Enter repeats keydown: still one tap per press. 0.5 s later, a second press: 120.
+    await page.waitForTimeout(500);
+    await tap.focus();
+    await page.keyboard.down('Enter');
+    for (let i = 0; i < 5; i++) await tap.dispatchEvent('keydown', { key: 'Enter', repeat: true, bubbles: true });
+    await page.keyboard.up('Enter');
+    await expect.poll(async () => Number((await hint.textContent())!.replace(/\D/g, ''))).toBeGreaterThan(100);
+    expect(Number((await hint.textContent())!.replace(/\D/g, ''))).toBeLessThan(140);
+    // A click with no press behind it (assistive input) counts as a tap.
+    await page.waitForTimeout(500);
+    const before = await hint.textContent();
+    await tap.evaluate((b: HTMLElement) => b.click());
+    await expect.poll(() => hint.textContent()).not.toBe(before);
     expect(errors).toEqual([]);
     await page.context().close();
   });

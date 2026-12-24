@@ -351,6 +351,49 @@ describe('TablaInstrument', () => {
     }
   });
 
+  it('drops a queued ramp step when the player changes the tempo before it is heard', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const ramp = { on: true, step: 20, every: 1, target: 120 };
+    const { inst, run } = await setup({ tempo: 60, variation: 0, ramp }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: number[] = [];
+      inst.onTempoChange((t) => heard.push(t));
+      inst.start(0);
+      // Just before sam at 4 s: the lookahead has queued sam at 80, not yet announced.
+      run(3.9);
+      expect(inst.tempo).toBe(80);
+      // The player turns the ramp off and picks 70.
+      inst.setConfig({ ...DEFAULT_TABLA, tempo: 70, variation: 0, ramp: { ...ramp, on: false } });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(heard).toEqual([]); // the step to 80 never reaches the settings
+      expect(inst.tempo).toBe(70);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('applies a tempo the player chooses even when the settings already show it', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const ramp = { on: true, step: 20, every: 1, target: 120 };
+    const { inst, run } = await setup({ tempo: 60, variation: 0, ramp }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: number[] = [];
+      inst.onTempoChange((t) => heard.push(t));
+      inst.start(0);
+      run(3.9);
+      expect(inst.tempo).toBe(80); // queued, while 60 is still shown
+      // The player picks 60, which the settings already hold: setConfig alone would see no change.
+      inst.chooseTempo(60);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(heard).toEqual([]);
+      expect(inst.tempo).toBe(60);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('ignores its own ramp step coming back through the settings, even late', async () => {
     const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
     const ramp = { on: true, step: 30, every: 1, target: 150 };

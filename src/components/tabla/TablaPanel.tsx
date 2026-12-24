@@ -1,4 +1,4 @@
-import { engine, engineState, tabla } from '../../app/engine';
+import { chooseTablaTempo, engine, engineState, tabla } from '../../app/engine';
 import { DEFAULT_THEKA_ID, THEKAS, THEKA_GROUPS, thekaById } from '../../music/tabla/catalog';
 import { BAYAN_TUNE_LIMIT, TEEP_FORCED_BELOW_MIDI, bayanBendCents, teepActive, teepAvailable, tablaPitch, type TablaConfig } from '../../music/tabla/config';
 import { layaFor } from '../../music/tabla/tempo';
@@ -110,7 +110,7 @@ export function TablaPanel() {
         </p>
         {theka.note && theka.number !== '' && <p class="note">{theka.note}</p>}
         <div class="actions">
-          <button type="button" class="btn btn--small" onClick={() => update(() => ({ tempo: theka.defaultTempo }))}>
+          <button type="button" class="btn btn--small" onClick={() => chooseTablaTempo(theka.defaultTempo)}>
             Use suggested tempo ({theka.defaultTempo})
           </button>
           <a class="btn btn--small" href="#thekas">
@@ -134,7 +134,7 @@ export function TablaPanel() {
         tempo={t.tempo}
         thresholds={t.layaThresholds}
         matras={theka.parsed.matras.length}
-        onChange={(tempo) => update(() => ({ tempo }))}
+        onChange={chooseTablaTempo}
       />
 
       <PracticePanel

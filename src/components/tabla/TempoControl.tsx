@@ -41,6 +41,8 @@ export function TempoControl({ tempo, thresholds, matras, onChange }: TempoContr
   const cycle = (matras * 60) / tempo;
   const taps = useRef<number[]>([]);
   const [tapHint, setTapHint] = useState('');
+  /** A key press is in progress, so the click it may cause isn't a second tap. */
+  const keyPress = useRef(false);
   const tap = (e: Event) => {
     const now = e.timeStamp / 1000;
     const list = taps.current;
@@ -104,7 +106,26 @@ export function TempoControl({ tempo, thresholds, matras, onChange }: TempoContr
         {(60 / tempo).toFixed(2)} s per matra · cycle {formatCycle(cycle)}
       </p>
       <div class="tempo__tap">
-        <button type="button" class="btn tempo__tap-btn" onPointerDown={tap} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), tap(e))}>
+        <button
+          type="button"
+          class="btn tempo__tap-btn"
+          // Taps are timed on press, not release: pointerdown for touch and mouse (primary only, so a
+          // second finger or a right-click doesn't count), keydown for Enter and Space.
+          onPointerDown={(e) => e.button === 0 && e.isPrimary && tap(e)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            keyPress.current = true;
+            // Holding the key repeats keydown; only a new press is a tap.
+            if (!e.repeat) tap(e);
+          }}
+          onKeyUp={() => setTimeout(() => (keyPress.current = false))}
+          onClick={(e) => {
+            // A click with no pointer press behind it (detail 0) and no key press either comes from
+            // assistive input that only sends clicks: count it as a tap.
+            if (e.detail === 0 && !keyPress.current) tap(e);
+          }}
+        >
           Tap tempo
         </button>
         <span class="note" aria-live="polite">

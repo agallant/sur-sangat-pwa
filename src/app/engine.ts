@@ -8,6 +8,7 @@ import { TanpuraInstrument } from '../instruments/tanpura/TanpuraInstrument';
 import { workerStringRenderer } from '../instruments/tanpura/renderer';
 import { DEFAULT_THEKA_ID, thekaById } from '../music/tabla/catalog';
 import { tablaPitch } from '../music/tabla/config';
+import { clampTempo } from '../music/tabla/tempo';
 import { saHz } from '../music/tuning/pitch';
 import { findTheka, settings, updateSettings } from '../state/store';
 
@@ -34,6 +35,13 @@ export const tabla = new TablaInstrument(workerStrokeRenderer(), makeClock);
 engine.register(tabla, settings.peek().tabla.mix);
 // A tempo ramp steps the tempo at sam: show it, and keep it, as if the player had set it.
 tabla.onTempoChange((tempo) => updateSettings((s) => ({ ...s, tabla: { ...s.tabla, tempo } })));
+
+/** The player chose a tempo: applied at once, even if a ramp step is queued for the same value shown. */
+export function chooseTablaTempo(tempo: number): void {
+  const t = clampTempo(tempo);
+  tabla.chooseTempo(t);
+  updateSettings((s) => ({ ...s, tabla: { ...s.tabla, tempo: t } }));
+}
 
 /** Engine state for the UI: status, what is playing, what was interrupted. */
 export const engineState = signal<EngineSnapshot>(engine.snapshot());
