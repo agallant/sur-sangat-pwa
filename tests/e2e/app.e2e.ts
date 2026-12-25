@@ -293,6 +293,36 @@ describe('practice log and foot pedal', () => {
     await context.close();
   });
 
+  it('saves a cleared log once storage works again, so a reload does not restore it', async () => {
+    const context = await browser.newContext(PHONE);
+    await context.addInitScript((t: number) => {
+      if (sessionStorage.getItem('seeded')) return;
+      sessionStorage.setItem('seeded', '1');
+      localStorage.setItem('sursangat:practice', JSON.stringify([{ start: t, seconds: 900, thekas: ['Ektaal'], tempoMin: 40, tempoMax: 40 }]));
+      const setItem = Storage.prototype.setItem;
+      const w = window as unknown as { failLog: boolean };
+      w.failLog = true;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (w.failLog && key === 'sursangat:practice') throw new DOMException('full', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+    }, Date.now() - 3600e3);
+    const page = await context.newPage();
+    await page.goto(appUrl() + '#practice');
+    await page.getByText('Ektaal · 40').waitFor();
+    await page.getByRole('button', { name: 'Clear log…' }).click();
+    await page.getByRole('button', { name: 'Delete all sessions' }).click();
+    await page.getByText("The practice log couldn't be saved").waitFor();
+    // Storage works again while the app stays open: the cleared log is saved without a hide.
+    await page.evaluate(() => {
+      (window as unknown as { failLog: boolean }).failLog = false;
+    });
+    await page.getByText("The practice log couldn't be saved").waitFor({ state: 'detached', timeout: 10_000 });
+    await page.reload();
+    await page.getByText('No sessions yet.').waitFor();
+    await context.close();
+  });
+
   it('logs a session saved while the app was hidden, once, on the next start', async () => {
     const context = await browser.newContext(PHONE);
     const start = Date.now() - 3600e3;
@@ -361,6 +391,48 @@ describe('practice log and foot pedal', () => {
     const copies = JSON.parse((await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))) ?? '[]') as { seconds: number }[];
     // The 31-day part that couldn't be logged, and the open part after it.
     expect(copies.map((c) => c.seconds > 30 * 24 * 3600)).toEqual([true, false]);
+    // On the next start (log writes work again), both parts are logged and the copies removed.
+    const seconds = copies.map((c) => c.seconds);
+    await page.reload();
+    await expect
+      .poll(async () => JSON.parse((await page.evaluate(() => localStorage.getItem('sursangat:practice'))) ?? '[]').map((e: { seconds: number }) => e.seconds).sort((x: number, y: number) => y - x))
+      .toEqual(seconds);
+    expect(await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))).toBeNull();
+    await context.close();
+  });
+
+  it('keeps the copy of a paused session that expires as the app is hidden and fails to save', async () => {
+    const context = await browser.newContext(PHONE);
+    await context.addInitScript(() => {
+      const setItem = Storage.prototype.setItem;
+      const w = window as unknown as { failLog: boolean; hide: () => void };
+      w.failLog = false;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (w.failLog && key === 'sursangat:practice') throw new DOMException('full', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+      let hidden = false;
+      Object.defineProperty(document, 'visibilityState', { get: () => (hidden ? 'hidden' : 'visible') });
+      w.hide = () => {
+        hidden = true;
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+    });
+    const page = await context.newPage();
+    await page.goto(appUrl());
+    await page.getByRole('button', { name: 'Play tanpura' }).click();
+    await expect.poll(() => page.locator('.practice-link__clock').textContent(), { timeout: 20_000 }).toMatch(/^0:0[1-9]$/);
+    await page.clock.install();
+    await page.clock.runFor(40_000);
+    await page.getByRole('button', { name: 'Stop tanpura' }).click();
+    // The pause runs past the resume window, and the app is hidden before the next refresh.
+    await page.evaluate(() => {
+      (window as unknown as { failLog: boolean }).failLog = true;
+    });
+    await page.clock.fastForward(130_000);
+    await page.evaluate(() => (window as unknown as { hide: () => void }).hide());
+    const copies = JSON.parse((await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))) ?? '[]') as { seconds: number }[];
+    expect(copies.map((c) => c.seconds >= 40)).toEqual([true]);
     await context.close();
   });
 

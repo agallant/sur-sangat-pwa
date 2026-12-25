@@ -122,9 +122,18 @@ effect(() => {
   refresh();
 });
 
+/** How often a log that failed to save is tried again. */
+const RETRY_MS = 5000;
+let lastRetry = 0;
+
 function refresh(): void {
   const now = Date.now();
   tracker.expire(now);
+  // Retry a failed save now and then, so a reload doesn't bring back what the log no longer holds.
+  if (!practiceSaved.peek() && now - lastRetry >= RETRY_MS) {
+    lastRetry = now;
+    if (save(practiceLog.peek())) dropPending();
+  }
   sessionSeconds.value = Math.floor(tracker.elapsed(now));
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') checkpoint(now);
 }
