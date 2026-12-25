@@ -20,6 +20,12 @@ export const GE_BEND_SPREAD: readonly number[] = [1, 0.8, 1.2];
 const RERENDER_DELAY_MS = 250;
 const MAX_CACHED_BUFFERS = 64;
 const BEAT_LOG = 64;
+
+/** What the tabla is heard playing: the theka and the tempo. */
+export interface HeardBeat {
+  theka: ParsedTheka;
+  tempo: number;
+}
 /** How quickly a new stroke damps the same drum: closed strokes stop it almost at once. */
 const DAMP_OPEN = 0.035;
 const DAMP_CLOSED = 0.008;
@@ -105,6 +111,11 @@ export class TablaInstrument implements Instrument {
   /** A tempo this instrument announced, expected back once through `setConfig` (and ignored). */
   private echoTempo: number | null = null;
   private readonly tempoTimers = new Set<ReturnType<typeof setTimeout>>();
+  private readonly heardListeners = new Set<(heard: HeardBeat) => void>();
+  /** Theka and tempo of the last beat queued for `onHeard`, so each change is reported once. */
+  private scheduledHeard: HeardBeat | null = null;
+  /** Reports waiting for their beat to sound, with the beat's audio time. */
+  private readonly heardTimers = new Map<ReturnType<typeof setTimeout>, { time: number; heard: HeardBeat }>();
   private countInEnd = 0;
   private readonly task: ScheduleTask = (until, now) => this.schedule(until, now);
 
@@ -145,6 +156,16 @@ export class TablaInstrument implements Instrument {
    */
   chooseTempo(tempo: number): void {
     if (this.ctx) this.applyTempo(tempo);
+  }
+
+  /**
+   * Calls `listener` with the theka and tempo the tabla plays, when they are first heard after a
+   * start and whenever either changes, at the moment that beat sounds. A change queued and then
+   * cancelled by a stop is never reported.
+   */
+  onHeard(listener: (heard: HeardBeat) => void): () => void {
+    this.heardListeners.add(listener);
+    return () => this.heardListeners.delete(listener);
   }
 
   /** Sets the tempo from now on, dropping ramp steps queued but not yet announced. */
@@ -212,6 +233,7 @@ export class TablaInstrument implements Instrument {
     this.sequencer = new TaalSequencer(this.theka, this.config.tempo, when + count * spm);
     this.sequencer.setRamp(rampOf(this.config.ramp));
     this.scheduledTempo = this.config.tempo;
+    this.scheduledHeard = null;
     this.clock.add(this.task);
   }
 
@@ -223,6 +245,13 @@ export class TablaInstrument implements Instrument {
     this.countInEnd = 0;
     for (const t of this.tempoTimers) clearTimeout(t);
     this.tempoTimers.clear();
+    for (const [t, pending] of this.heardTimers) {
+      clearTimeout(t);
+      // A beat that sounded before the stop was heard, even if its timer hasn't run yet.
+      if (pending.time < when) for (const l of this.heardListeners) l(pending.heard);
+    }
+    this.heardTimers.clear();
+    this.scheduledHeard = null;
     // Drop beats scheduled after the stop, so the display doesn't run on.
     while (this.beats.length > 0 && this.beats[this.beats.length - 1]!.time >= when) this.beats.pop();
     for (const drum of ['dayan', 'bayan'] as const) {
@@ -261,6 +290,16 @@ export class TablaInstrument implements Instrument {
       if (b.tempo !== this.scheduledTempo) {
         this.scheduledTempo = b.tempo;
         this.announceTempo(b.tempo, b.time - now);
+      }
+      const h = this.scheduledHeard;
+      if (!h || h.theka !== b.theka || h.tempo !== b.tempo) {
+        const heard = { theka: b.theka, tempo: b.tempo };
+        this.scheduledHeard = heard;
+        const timer = setTimeout(() => {
+          this.heardTimers.delete(timer);
+          for (const l of this.heardListeners) l(heard);
+        }, Math.max(0, (b.time - now) * 1000));
+        this.heardTimers.set(timer, { time: b.time, heard });
       }
     }
     for (const s of strokes) this.play(s, now);

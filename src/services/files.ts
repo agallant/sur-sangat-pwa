@@ -31,7 +31,7 @@ export async function saveTextFile(name: string, text: string, type = 'applicati
 }
 
 /** A file name with today's date: sursangat-backup-2026-12-16.json */
-export function datedName(base: string, now = new Date()): string {
+export function datedName(base: string, now = new Date(), ext = 'json'): string {
   const d = now.toISOString().slice(0, 10);
-  return `${base}-${d}.json`;
+  return `${base}-${d}.${ext}`;
 }

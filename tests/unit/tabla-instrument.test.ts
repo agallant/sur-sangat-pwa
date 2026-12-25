@@ -351,6 +351,63 @@ describe('TablaInstrument', () => {
     }
   });
 
+  it('reports the theka and tempo it plays when they are heard, and not a switch cut off by stop', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const other = parseTheka('Na | Tin | Tin | Na', ['X', '2', '0', '3']);
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0 }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: { theka: unknown; tempo: number; at: number }[] = [];
+      inst.onHeard((h) => heard.push({ ...h, at: ctx.currentTime }));
+      inst.start(0);
+      const step = async (seconds: number) => {
+        for (let t = 0; t < seconds; t += 0.025) {
+          run(0.025);
+          await vi.advanceTimersByTimeAsync(25);
+        }
+      };
+      await step(2);
+      expect(heard).toEqual([{ theka: four, tempo: 60, at: expect.any(Number) }]);
+      inst.setTheka(other);
+      await step(3);
+      expect(heard.map((h) => h.theka)).toEqual([four, other]);
+      // Reported when its first matra sounds, not when it was chosen or queued.
+      const first = inst.recentBeats().find((b) => b.theka === other)!;
+      expect(heard[1]!.at).toBeGreaterThanOrEqual(first.time - 0.03);
+      expect(heard[1]!.at).toBeLessThan(first.time + 0.1);
+
+      // A switch the lookahead has queued, but a stop cuts off before it sounds, is never reported.
+      inst.setTheka(four);
+      const queued = () => inst.recentBeats().some((b) => b.theka === four && b.time > ctx.currentTime);
+      for (let i = 0; i < 80 && !queued(); i++) await step(0.025);
+      expect(queued()).toBe(true); // in the lookahead, not yet heard
+      inst.stop(ctx.currentTime);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(heard.map((h) => h.theka)).toEqual([four, other]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports at the stop a beat that sounded but whose report had not run yet', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0 }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: unknown[] = [];
+      inst.onHeard((h) => heard.push(h.theka));
+      inst.start(0);
+      run(1); // the first beat has sounded; the timers (a busy main thread) haven't run
+      expect(heard).toEqual([]);
+      inst.stop(ctx.currentTime);
+      expect(heard).toEqual([four]);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(heard).toEqual([four]); // once
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('drops a queued ramp step when the player changes the tempo before it is heard', async () => {
     const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
     const ramp = { on: true, step: 20, every: 1, target: 120 };

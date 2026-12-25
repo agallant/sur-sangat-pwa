@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { SHORTCUTS, applySettingsShortcut, shortcutFor } from '../../src/app/shortcuts';
-import { DEFAULT_SETTINGS } from '../../src/state/settings';
+import { ACTION_LABEL, PEDAL_ACTIONS, SHORTCUTS, applySettingsShortcut, resolveKey, shortcutFor } from '../../src/app/shortcuts';
+import { DEFAULT_SETTINGS, sanitizeSettings } from '../../src/state/settings';
 import { TEMPO_MAX, TEMPO_MIN } from '../../src/music/tabla/tempo';
 import { TONIC_MAX_MIDI, TONIC_MIN_MIDI } from '../../src/music/tuning/pitch';
 
@@ -72,5 +72,56 @@ describe('applySettingsShortcut', () => {
     expect(applySettingsShortcut('mute', s)!.master.muted).toBe(!s.master.muted);
     expect(applySettingsShortcut('play-pause', s)).toBeNull();
     expect(applySettingsShortcut('toggle-tabla', s)).toBeNull();
+  });
+});
+
+describe('foot pedal', () => {
+  const pedal = { on: true, left: 'play-pause', right: 'tempo-up-coarse' } as const;
+
+  it('maps page-turner keys to the chosen actions when on', () => {
+    expect(shortcutFor({ key: 'PageUp' }, pedal)).toBe('play-pause');
+    expect(shortcutFor({ key: 'ArrowLeft' }, pedal)).toBe('play-pause');
+    expect(shortcutFor({ key: 'PageDown' }, pedal)).toBe('tempo-up-coarse');
+    expect(shortcutFor({ key: 'ArrowDown' }, pedal)).toBe('tempo-up-coarse');
+    // Space on a focused button keeps its job, but a pedal press there still works.
+    expect(shortcutFor({ key: 'PageUp', targetTag: 'BUTTON' }, pedal)).toBe('play-pause');
+  });
+
+  it('leaves the keys alone when off, in text fields and for arrows on a slider', () => {
+    expect(shortcutFor({ key: 'PageUp' }, { ...pedal, on: false })).toBeNull();
+    expect(shortcutFor({ key: 'PageUp' })).toBeNull();
+    expect(shortcutFor({ key: 'PageUp', targetTag: 'INPUT' }, pedal)).toBeNull();
+    expect(shortcutFor({ key: 'ArrowLeft', targetRole: 'slider' }, pedal)).toBeNull();
+    expect(shortcutFor({ key: 'ArrowRight', targetRole: 'radio' }, pedal)).toBeNull();
+    expect(shortcutFor({ key: 'PageDown', targetRole: 'slider' }, pedal)).toBe('tempo-up-coarse');
+  });
+
+  it('ignores a held pedal for transport actions, repeats tempo', () => {
+    expect(shortcutFor({ key: 'PageUp', repeat: true }, pedal)).toBeNull();
+    expect(shortcutFor({ key: 'PageDown', repeat: true }, pedal)).toBe('tempo-up-coarse');
+  });
+
+  it('swallows a held pedal without acting again, so the page does not scroll', () => {
+    expect(resolveKey({ key: 'PageUp', repeat: true }, pedal)).toEqual({ action: 'play-pause', run: false });
+    expect(resolveKey({ key: 'PageUp' }, pedal)).toEqual({ action: 'play-pause', run: true });
+    expect(resolveKey({ key: 'PageDown', repeat: true }, pedal)).toEqual({ action: 'tempo-up-coarse', run: true });
+    expect(resolveKey({ key: 'PageUp', repeat: true }, { ...pedal, on: false })).toBeNull();
+  });
+
+  it('works on a range input, whose arrows and typing guard stay as they were', () => {
+    const range = { targetTag: 'INPUT', targetType: 'range' };
+    expect(shortcutFor({ key: 'PageUp', ...range }, pedal)).toBe('play-pause');
+    expect(shortcutFor({ key: 'PageDown', ...range }, pedal)).toBe('tempo-up-coarse');
+    expect(shortcutFor({ key: 'ArrowLeft', ...range }, pedal)).toBeNull();
+    expect(shortcutFor({ key: 'PageUp', ...range }, { ...pedal, on: false })).toBeNull();
+    expect(shortcutFor({ key: ' ', ...range }, pedal)).toBeNull();
+    expect(shortcutFor({ key: 'PageUp', targetTag: 'INPUT', targetType: 'text' }, pedal)).toBeNull();
+  });
+
+  it('keeps the pedal choice in settings, falling back when invalid', () => {
+    const s = sanitizeSettings({ pedal: { on: true, left: 'toggle-tanpura', right: 'explode' }, practice: { goalMinutes: 999 } });
+    expect(s.pedal).toEqual({ on: true, left: 'toggle-tanpura', right: 'toggle-tabla' });
+    expect(s.practice.goalMinutes).toBe(180);
+    expect(PEDAL_ACTIONS.every((a) => ACTION_LABEL[a].length > 0)).toBe(true);
   });
 });
