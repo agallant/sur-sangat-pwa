@@ -378,15 +378,18 @@ describe('practice log and foot pedal', () => {
       };
     });
     const page = await context.newPage();
+    await page.clock.install();
     await page.goto(appUrl());
     await page.getByRole('button', { name: 'Play tanpura' }).click();
     await expect.poll(() => page.locator('.practice-link__clock').textContent(), { timeout: 20_000 }).toMatch(/^0:0[1-9]$/);
-    await page.clock.install();
-    // The log was saved until now; from here its writes fail. 32 days pass before the next refresh.
+    // Stop the clock so no refresh runs, then move it on 32 days without firing timers.
+    const t = await page.evaluate(() => Date.now());
+    await page.clock.pauseAt(t + 1000);
+    // The log was saved until now; from here its writes fail.
     await page.evaluate(() => {
       (window as unknown as { failLog: boolean }).failLog = true;
     });
-    await page.clock.fastForward(32 * 24 * 3600e3);
+    await page.clock.setSystemTime(t + 1000 + 32 * 24 * 3600e3);
     await page.evaluate(() => (window as unknown as { hide: () => void }).hide());
     const copies = JSON.parse((await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))) ?? '[]') as { seconds: number }[];
     // The 31-day part that couldn't be logged, and the open part after it.
@@ -419,17 +422,19 @@ describe('practice log and foot pedal', () => {
       };
     });
     const page = await context.newPage();
+    await page.clock.install();
     await page.goto(appUrl());
     await page.getByRole('button', { name: 'Play tanpura' }).click();
     await expect.poll(() => page.locator('.practice-link__clock').textContent(), { timeout: 20_000 }).toMatch(/^0:0[1-9]$/);
-    await page.clock.install();
-    await page.clock.runFor(40_000);
+    // 40 s of playing, then the clock stops, so no refresh runs from here.
+    const t = await page.evaluate(() => Date.now());
+    await page.clock.pauseAt(t + 40_000);
     await page.getByRole('button', { name: 'Stop tanpura' }).click();
-    // The pause runs past the resume window, and the app is hidden before the next refresh.
+    // The pause runs past the resume window (time moves without firing timers); writes fail.
     await page.evaluate(() => {
       (window as unknown as { failLog: boolean }).failLog = true;
     });
-    await page.clock.fastForward(130_000);
+    await page.clock.setSystemTime(t + 40_000 + 130_000);
     await page.evaluate(() => (window as unknown as { hide: () => void }).hide());
     const copies = JSON.parse((await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))) ?? '[]') as { seconds: number }[];
     expect(copies.map((c) => c.seconds >= 40)).toEqual([true]);
