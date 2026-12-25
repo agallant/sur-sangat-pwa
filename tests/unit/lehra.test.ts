@@ -38,11 +38,15 @@ describe('the lehra catalogue', () => {
     for (const l of LEHRAS) expect(row(l.notes[0]!)).toEqual(['S', 0, 0, l.notes[0]!.length]);
   });
 
-  it('fills each cycle exactly, with no note past its end', () => {
+  it('fills each cycle exactly: every note starts where the one before ends, the last at the cycle end', () => {
     for (const l of LEHRAS) {
-      const total = l.notes.reduce((t, n) => t + n.length, 0);
-      expect(total).toBeCloseTo(l.matras, 9);
-      for (const n of l.notes) expect(n.start + n.length).toBeLessThanOrEqual(l.matras + 1e-9);
+      let at = 0;
+      for (const n of l.notes) {
+        expect(n.start).toBeCloseTo(at, 9);
+        expect(n.length).toBeGreaterThan(0);
+        at = n.start + n.length;
+      }
+      expect(at).toBeCloseTo(l.matras, 9);
     }
   });
 

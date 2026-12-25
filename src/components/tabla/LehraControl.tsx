@@ -19,8 +19,14 @@ export function LehraControl({ matras, lehra, onChange }: Props) {
       <label for={id} class="slider__label">
         Lehra
       </label>
-      <select id={id} class="select" value={fits ? lehra.id : 'off'} onChange={(e) => onChange({ ...lehra, id: e.currentTarget.value })}>
+      <select id={id} class="select" value={chosen ? lehra.id : 'off'} onChange={(e) => onChange({ ...lehra, id: e.currentTarget.value })}>
         <option value="off">Off</option>
+        {/* A saved melody of another length stays selected (and silent), so choosing Off clears it. */}
+        {chosen && !fits && (
+          <option value={chosen.id} disabled>
+            {chosen.name} (silent: {chosen.matras} matras)
+          </option>
+        )}
         {choices.map((l) => (
           <option key={l.id} value={l.id}>
             {l.name}

@@ -7,8 +7,8 @@ import { DEFAULT_TABLA, bayanBendCents, type TablaConfig } from '../../music/tab
 import type { ParsedTheka } from '../../music/tabla/notation';
 import { TaalSequencer, type BeatEvent, type StrokeEvent, type TempoRamp } from '../../music/tabla/sequencer';
 import type { RampSettings } from '../../music/tabla/tempo';
-import { lehraById, lehraSaHz, notesInMatra, type Lehra } from '../../music/lehra/lehra';
-import { swaraRatio } from '../../music/tuning/intervals';
+import { lehraById, lehraSaHz, notesInMatra, type Lehra, type LehraNote } from '../../music/lehra/lehra';
+import { swaraRatio, type Swara } from '../../music/tuning/intervals';
 import type { Temperament } from '../../music/tuning/pitch';
 import { rng } from '../tanpura/synth';
 import { isRinging, type StrokeKind, type StrokeRenderParams } from './strokes';
@@ -55,7 +55,19 @@ interface LehraVoice {
   gain: GainNode;
   start: number;
   stopAt: number;
+  /** The note's swara and octave, so a change of Sa or temperament can retune it. */
+  swara: Swara;
+  octave: number;
 }
+
+/** Each oscillator of a lehra note, as a multiple of the note's pitch: type, pitch, level. */
+const LEHRA_PARTS: readonly [OscillatorType, number, number][] = [
+  // Two reeds a few cents apart (the slow beating of a harmonium's double reed), and a softer
+  // square an octave down for body.
+  ['sawtooth', 2 ** (-3 / 1200), 0.5],
+  ['sawtooth', 2 ** (3 / 1200), 0.5],
+  ['square', 0.5, 0.18],
+];
 
 /** Envelope of a lehra note: a reed's soft attack, and a short release so notes join smoothly. */
 const LEHRA_ATTACK_S = 0.035;
@@ -111,6 +123,14 @@ export class TablaInstrument implements Instrument {
   private lehraGain: GainNode | null = null;
   private lehraTone: BiquadFilterNode | null = null;
   private readonly lehraVoices = new Set<LehraVoice>();
+  /**
+   * Lehra notes of matras already scheduled that start beyond the lookahead (the later parts of
+   * a split matra). They are timed when the lookahead reaches them, from the matra's duration
+   * then, so a tempo change in between moves them with the theka.
+   */
+  private readonly lehraPending: { beat: BeatEvent; note: LehraNote }[] = [];
+  /** The theka of the last matra whose lehra notes were queued. */
+  private lehraTheka: ParsedTheka | null = null;
   private lehraSa = 277.18;
   private temperament: Temperament = 'just';
   private config: TablaConfig = DEFAULT_TABLA;
@@ -231,8 +251,22 @@ export class TablaInstrument implements Instrument {
   /** Sa and temperament for the lehra's melody. */
   setLehraTuning(saHz: number, temperament: Temperament): void {
     if (!(saHz > 0)) return;
-    this.lehraSa = lehraSaHz(saHz);
+    const sa = lehraSaHz(saHz);
+    if (sa === this.lehraSa && temperament === this.temperament) return;
+    this.lehraSa = sa;
     this.temperament = temperament;
+    // Notes sounding or queued glide to the new tuning, as the drums and the tanpura do.
+    if (!this.ctx) return;
+    const now = (this.ctx as AudioContext).currentTime;
+    for (const v of this.lehraVoices) {
+      if (v.stopAt <= now) continue;
+      const hz = this.lehraHz(v.swara, v.octave);
+      v.oscillators.forEach((o, i) => smoothSet(o.frequency, hz * LEHRA_PARTS[i]![1], now, RETUNE_GLIDE_S));
+    }
+  }
+
+  private lehraHz(swara: Swara, octave: number): number {
+    return this.lehraSa * swaraRatio(swara, this.temperament) * 2 ** octave;
   }
 
   /** The lehra that will sound with the current theka, or null (off, or a different length). */
@@ -253,6 +287,8 @@ export class TablaInstrument implements Instrument {
     this.config = config;
     if (!this.ctx) return;
     if (prev.bayanGlide !== config.bayanGlide) this.scheduleRerender();
+    // Another melody, or none: what the previous one queued or is sounding must not carry on.
+    if (prev.lehra.id !== config.lehra.id) this.dropLehra((this.ctx as AudioContext).currentTime);
     this.applyMix();
     if (config.tempo !== prev.tempo) {
       if (config.tempo === this.echoTempo) {
@@ -270,6 +306,7 @@ export class TablaInstrument implements Instrument {
     if (!this.ctx || !this.clock || !this.theka || this.isPlaying) return;
     this.isPlaying = true;
     this.beats.length = 0;
+    this.lehraTheka = null;
     const spm = 60 / this.config.tempo;
     const count = this.config.countIn;
     for (let i = 0; i < count; i++) this.strike('dayan', 'te', when + i * spm, i === 0 ? COUNT_IN_FIRST : COUNT_IN_REST, 0);
@@ -304,12 +341,12 @@ export class TablaInstrument implements Instrument {
       // Let the drums ring out briefly rather than cutting them.
       this.damp(drum, when, 0.12);
     }
-    this.stopLehra(when);
+    this.dropLehra(when);
   }
 
   resync(now: number): void {
     this.beats.length = 0;
-    this.stopLehra(now);
+    this.dropLehra(now);
     this.sequencer?.reset(now + 0.05);
   }
 
@@ -347,44 +384,57 @@ export class TablaInstrument implements Instrument {
         }, Math.max(0, (b.time - now) * 1000));
         this.heardTimers.set(timer, { time: b.time, heard });
       }
-      this.playLehra(b, now);
+      this.queueLehra(b, now);
     }
+    this.playLehra(until, now);
     for (const s of strokes) this.play(s, now);
   }
 
-  /** Schedules the lehra notes that start in this matra, timed from the matra itself. */
-  private playLehra(b: BeatEvent, now: number): void {
+  /** Queues the lehra notes that start in this matra (none if the lehra doesn't fit its theka). */
+  private queueLehra(b: BeatEvent, now: number): void {
     const l = lehraById(this.config.lehra.id);
-    if (!l || l.matras !== b.theka.matras.length || this.config.lehra.volume <= 0) return;
-    for (const n of notesInMatra(l, b.matra)) {
-      const time = Math.max(b.time + (n.start - b.matra) * b.duration, now);
-      const hz = this.lehraSa * swaraRatio(n.swara, this.temperament) * 2 ** n.octave;
-      this.lehraNote(hz, time, n.length * b.duration);
+    const fits = l !== undefined && l.matras === b.theka.matras.length;
+    if (b.theka !== this.lehraTheka) {
+      // The theka switch is heard from this matra: a melody that doesn't fit it stops here, after
+      // the notes due before it (the end of the matra before) are scheduled.
+      if (this.lehraTheka && !fits) {
+        this.playLehra(b.time, now);
+        this.dropLehra(b.time);
+      }
+      this.lehraTheka = b.theka;
     }
+    if (!fits || this.config.lehra.volume <= 0) return;
+    for (const note of notesInMatra(l, b.matra)) this.lehraPending.push({ beat: b, note });
   }
 
-  private lehraNote(hz: number, time: number, duration: number): void {
+  /** Schedules the queued lehra notes that start before `until`, timed from their matra now. */
+  private playLehra(until: number, now: number): void {
+    let kept = 0;
+    for (const p of this.lehraPending) {
+      const { beat: b, note: n } = p;
+      const start = b.time + (n.start - b.matra) * b.duration;
+      if (start < until) this.lehraNote(n.swara, n.octave, Math.max(start, now), n.length * b.duration);
+      else this.lehraPending[kept++] = p;
+    }
+    this.lehraPending.length = kept;
+  }
+
+  private lehraNote(swara: Swara, octave: number, time: number, duration: number): void {
     const ctx = this.ctx!;
     if (!this.lehraTone) return;
+    const hz = this.lehraHz(swara, octave);
     const gain = ctx.createGain();
     const end = time + Math.max(LEHRA_ATTACK_S * 2, duration - LEHRA_RELEASE_S * 0.5);
     gain.gain.setValueAtTime(0, time);
     gain.gain.linearRampToValueAtTime(1, time + LEHRA_ATTACK_S);
     gain.gain.setTargetAtTime(0, end, LEHRA_RELEASE_S / 3);
     gain.connect(this.lehraTone);
-    // Two reeds a few cents apart (the slow beating of a harmonium's double reed), and a softer
-    // square an octave down for body.
-    const parts: [OscillatorType, number, number][] = [
-      ['sawtooth', hz * 2 ** (-3 / 1200), 0.5],
-      ['sawtooth', hz * 2 ** (3 / 1200), 0.5],
-      ['square', hz / 2, 0.18],
-    ];
     const oscillators: OscillatorNode[] = [];
     const stopAt = end + LEHRA_RELEASE_S * 2;
-    for (const [type, f, level] of parts) {
+    for (const [type, ratio, level] of LEHRA_PARTS) {
       const osc = ctx.createOscillator();
       osc.type = type;
-      osc.frequency.value = f;
+      osc.frequency.value = hz * ratio;
       const g = ctx.createGain();
       g.gain.value = level;
       osc.connect(g);
@@ -393,12 +443,18 @@ export class TablaInstrument implements Instrument {
       osc.stop(stopAt);
       oscillators.push(osc);
     }
-    const voice: LehraVoice = { oscillators, gain, start: time, stopAt };
+    const voice: LehraVoice = { oscillators, gain, start: time, stopAt, swara, octave };
     oscillators[0]!.onended = () => {
       gain.disconnect();
       this.lehraVoices.delete(voice);
     };
     this.lehraVoices.add(voice);
+  }
+
+  /** Stops the lehra from `when`: notes still to be scheduled are dropped, the rest silenced. */
+  private dropLehra(when: number): void {
+    this.lehraPending.length = 0;
+    this.stopLehra(when);
   }
 
   /** Silences lehra notes from `when`: queued ones never start, sounding ones fade quickly. */

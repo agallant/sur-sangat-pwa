@@ -214,6 +214,13 @@ describe('lehra', () => {
     // A theka of another length: the lehra says it is silent rather than playing out of cycle.
     await page.locator('#theka-select').selectOption({ value: 't00' });
     await expect.poll(() => page.locator('.lehra .note').first().textContent()).toContain('silent with this 16-matra theka');
+    // The picker shows the silent melody, not "Off", so choosing Off really clears it: back on
+    // an 8-matra theka it stays off.
+    await expect.poll(() => lehra.inputValue()).toBe('l8-bhupali');
+    await lehra.selectOption({ value: 'off' });
+    await page.locator('#theka-select').selectOption({ value: 't60' });
+    await expect.poll(() => lehra.inputValue()).toBe('off');
+    expect(await page.locator('.lehra .tag').count()).toBe(0);
     expect(errors).toEqual([]);
     await page.context().close();
   });
