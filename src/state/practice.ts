@@ -49,6 +49,8 @@ interface OpenSession {
   thekas: string[];
   tempoMin: number | null;
   tempoMax: number | null;
+  /** What the tabla plays now, or null when it isn't playing. */
+  current: { theka: string; tempo: number } | null;
 }
 
 /** Turns play/stop changes into log entries. Times are passed in, so it is testable. */
@@ -70,12 +72,13 @@ export class PracticeTracker {
     let o = this.open;
     if (state.playing) {
       if (!o) {
-        o = { start: now, banked: 0, since: now, pausedAt: null, thekas: [], tempoMin: null, tempoMax: null };
+        o = { start: now, banked: 0, since: now, pausedAt: null, thekas: [], tempoMin: null, tempoMax: null, current: null };
         this.open = o;
       } else if (o.since === null) {
         o.since = now;
         o.pausedAt = null;
       }
+      o.current = state.tabla;
       if (state.tabla) {
         const name = state.tabla.theka.slice(0, MAX_NAME);
         if (o.thekas.length < MAX_THEKAS && !o.thekas.includes(name)) o.thekas.push(name);
@@ -101,7 +104,9 @@ export class PracticeTracker {
       const cut = o.since + (limit - o.banked);
       o.banked = limit;
       this.close();
-      o = { start: cut, banked: 0, since: cut, pausedAt: null, thekas: o.thekas.slice(-1), tempoMin: null, tempoMax: null };
+      // The new part starts with what is playing at the cut.
+      const c = o.current;
+      o = { start: cut, banked: 0, since: cut, pausedAt: null, thekas: c ? [c.theka.slice(0, MAX_NAME)] : [], tempoMin: c?.tempo ?? null, tempoMax: c?.tempo ?? null, current: c };
       this.open = o;
     }
     if (o && o.since === null && o.pausedAt !== null && now - o.pausedAt > RESUME_GAP_MS) this.close();

@@ -8,8 +8,9 @@ import { engineState, tabla } from './engine';
 
 export const PRACTICE_KEY = 'sursangat:practice';
 /**
- * The open session as it would be logged, written while the app is hidden. A phone can kill a
- * backgrounded browser without a `pagehide`; the next start logs what this holds.
+ * Sessions as they would be logged, written while the app is hidden. A phone can kill a
+ * backgrounded browser without a `pagehide`; the next start logs what this holds. Normally just
+ * the open session; while the log can't be saved, also the sessions that failed to save.
  */
 export const PENDING_KEY = 'sursangat:practice-pending';
 const storage = new JsonStore();
@@ -33,15 +34,15 @@ const heard = signal<{ theka: string; tempo: number } | null>(null);
 
 function loadLog(): { log: PracticeEntry[]; saved: boolean } {
   const log = sanitizeLog(storage.read(PRACTICE_KEY));
-  // A session the browser was closed on while hidden, saved when the app was hidden.
-  const [pending] = sanitizeLog([storage.read(PENDING_KEY)]);
-  if (!pending) return { log, saved: true };
-  if (log.some((e) => e.start === pending.start)) {
-    storage.remove(PENDING_KEY); // already in the log
+  // Sessions the browser was closed on while hidden, saved when the app was hidden.
+  const logged = new Set(log.map((e) => e.start));
+  const pending = sanitizeLog(storage.read(PENDING_KEY)).filter((e) => !logged.has(e.start));
+  if (pending.length === 0) {
+    storage.remove(PENDING_KEY); // none, or already in the log
     return { log, saved: true };
   }
-  const next = addEntry(log, pending);
-  // If the log can't be saved, the copy stays, to be tried again on the next start.
+  const next = pending.reduce(addEntry, log);
+  // If the log can't be saved, the copies stay, to be tried again on the next start.
   const saved = storage.write(PRACTICE_KEY, next);
   if (saved) storage.remove(PENDING_KEY);
   return { log: next, saved };
@@ -117,12 +118,14 @@ function refresh(): void {
 }
 
 function checkpoint(now: number): void {
-  // After a failed save, a copy already there may hold a logged session: retry the log before
-  // replacing it, and keep it if the log still can't be saved. With no copy, write this one.
-  if (!practiceSaved.peek() && !save(practiceLog.peek()) && storage.read(PENDING_KEY) !== undefined) return;
+  // After a failed save, retry the log: once it is saved, older copies aren't needed.
+  const saved = practiceSaved.peek() || save(practiceLog.peek());
   const entry = tracker.snapshot(now);
-  if (entry) storage.write(PENDING_KEY, entry);
-  else dropPending();
+  // While the log can't be saved, keep the copies of other sessions; replace this session's own.
+  const kept = saved ? [] : sanitizeLog(storage.read(PENDING_KEY)).filter((e) => e.start !== entry?.start);
+  const copies = entry ? [...kept, entry] : kept;
+  if (copies.length > 0) storage.write(PENDING_KEY, copies);
+  else storage.remove(PENDING_KEY);
 }
 
 if (typeof window !== 'undefined') {

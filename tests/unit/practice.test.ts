@@ -125,6 +125,22 @@ describe('practice log', () => {
     expect(sanitizeLog(JSON.parse(JSON.stringify(entries)))).toEqual(entries);
   });
 
+  it('starts the new part with the theka and tempo playing at the split, or none', () => {
+    const T0 = Date.UTC(2026, 0, 5, 9);
+    const DAY = 24 * 3600 * S;
+    const a = tracker();
+    a.t.update(on('Teentaal', 100), T0);
+    a.t.update(on('Ektaal', 60), T0 + DAY);
+    a.t.update(on('Teentaal', 120), T0 + 2 * DAY); // back to the first theka
+    a.t.flush(T0 + 32 * DAY);
+    expect(a.entries[1]).toMatchObject({ thekas: ['Teentaal'], tempoMin: 120, tempoMax: 120 });
+    const b = tracker();
+    b.t.update(on('Teentaal'), T0);
+    b.t.update(on(), T0 + DAY); // tabla stops, tanpura plays on
+    b.t.flush(T0 + 32 * DAY);
+    expect(b.entries[1]).toMatchObject({ thekas: [], tempoMin: null, tempoMax: null });
+  });
+
   it('keeps every theka a session can record through a reload', () => {
     const T0 = Date.UTC(2026, 0, 5, 9);
     const { t, entries } = tracker();

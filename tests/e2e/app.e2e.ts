@@ -299,7 +299,7 @@ describe('practice log and foot pedal', () => {
     await context.addInitScript((t: number) => {
       if (sessionStorage.getItem('seeded')) return;
       sessionStorage.setItem('seeded', '1');
-      localStorage.setItem('sursangat:practice-pending', JSON.stringify({ start: t, seconds: 600, thekas: ['Rupak'], tempoMin: 80, tempoMax: 80 }));
+      localStorage.setItem('sursangat:practice-pending', JSON.stringify([{ start: t, seconds: 600, thekas: ['Rupak'], tempoMin: 80, tempoMax: 80 }]));
     }, start);
     const page = await context.newPage();
     await page.goto(appUrl() + '#practice');
@@ -314,7 +314,7 @@ describe('practice log and foot pedal', () => {
   it('keeps the hidden-app copy, and warns, when the log cannot be saved', async () => {
     const context = await browser.newContext(PHONE);
     await context.addInitScript((t: number) => {
-      localStorage.setItem('sursangat:practice-pending', JSON.stringify({ start: t, seconds: 600, thekas: ['Rupak'], tempoMin: 80, tempoMax: 80 }));
+      localStorage.setItem('sursangat:practice-pending', JSON.stringify([{ start: t, seconds: 600, thekas: ['Rupak'], tempoMin: 80, tempoMax: 80 }]));
       const setItem = Storage.prototype.setItem;
       Storage.prototype.setItem = function (key: string, value: string) {
         if (key === 'sursangat:practice') throw new DOMException('full', 'QuotaExceededError');
@@ -360,8 +360,14 @@ describe('practice log and foot pedal', () => {
     await page.getByRole('button', { name: 'Stop tanpura' }).waitFor({ timeout: 20_000 });
     await page.clock.runFor(40_000);
     await page.evaluate(() => (window as unknown as { hide: () => void }).hide());
-    const copy = await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'));
-    expect(JSON.parse(copy ?? 'null')).toMatchObject({ seconds: expect.any(Number) });
+    const copies = async () => JSON.parse((await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))) ?? '[]') as { seconds: number }[];
+    const first = await copies();
+    expect(first).toHaveLength(1);
+    expect(first[0]!.seconds).toBeGreaterThanOrEqual(40);
+    // Still hidden and playing: the session's own copy is refreshed, not kept at the first snapshot.
+    // (The app's once-a-second refresh was set before the fake clock, so it runs on real time.)
+    await page.clock.runFor(20_000);
+    await expect.poll(async () => (await copies()).map((c) => c.seconds >= first[0]!.seconds + 15), { timeout: 5_000 }).toEqual([true]);
     await context.close();
   });
 
