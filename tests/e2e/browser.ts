@@ -11,11 +11,15 @@ export const engine: 'chromium' | 'webkit' = process.env.E2E_BROWSER === 'webkit
  * Starts the browser: the one Playwright installed (`npx playwright install chromium webkit`), or
  * for Chromium the one at CHROMIUM_PATH when set, for a machine whose browser was installed for
  * another Playwright version.
+ *
+ * Chromium runs as the full browser in its headless mode (the `chromium` channel), not Playwright's
+ * stripped-down headless shell: the shell refuses some APIs a phone's Chrome grants, such as the
+ * screen wake lock, so tests of those would fail for reasons no user meets.
  */
 export async function launch(): Promise<Browser> {
   if (engine === 'webkit') return webkit.launch();
   const executablePath = process.env.CHROMIUM_PATH || undefined;
-  return chromium.launch(executablePath ? { executablePath } : {});
+  return chromium.launch(executablePath ? { executablePath } : { channel: 'chromium' });
 }
 
 /** A page that records uncaught errors and console errors. */

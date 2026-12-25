@@ -10,8 +10,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:e2e": "vitest run --config vitest.e2e.config.ts && npm run -s test:e2e:webkit",
-    "test:e2e:chromium": "vitest run --config vitest.e2e.config.ts",
+    "test:e2e": "npm run -s test:e2e:chromium && npm run -s test:e2e:webkit",
+    "test:e2e:chromium": "E2E_BROWSER=chromium vitest run --config vitest.e2e.config.ts",
     "test:e2e:webkit": "E2E_BROWSER=webkit vitest run --config vitest.e2e.config.ts"
   },
   "dependencies": {
