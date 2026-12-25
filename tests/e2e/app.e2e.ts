@@ -218,3 +218,348 @@ describe('lehra', () => {
     await page.context().close();
   });
 });
+
+describe('practice tools', () => {
+  it('sets the tempo from taps', async () => {
+    const { page, errors } = await openApp(browser, PHONE);
+    const tap = page.getByRole('button', { name: 'Tap tempo' });
+    for (let i = 0; i < 5; i++) {
+      await tap.dispatchEvent('pointerdown', { button: 0, isPrimary: true, pointerType: 'touch' });
+      await page.waitForTimeout(500);
+    }
+    const tempo = Number(await page.locator('.tempo__number').first().textContent());
+    // Five taps half a second apart: 120, give or take the browser's timer jitter.
+    expect(tempo).toBeGreaterThan(108);
+    expect(tempo).toBeLessThan(132);
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
+  it('counts one tap per press, from touch, mouse, keyboard or a click alone, and nothing else', async () => {
+    const { page, errors } = await openApp(browser, PHONE);
+    const tap = page.getByRole('button', { name: 'Tap tempo' });
+    const hint = page.locator('.tempo__tap .note');
+    // A second finger and a right-click don't count.
+    await tap.dispatchEvent('pointerdown', { button: 0, isPrimary: false, pointerType: 'touch' });
+    await tap.dispatchEvent('pointerdown', { button: 2, isPrimary: true, pointerType: 'mouse' });
+    expect(await hint.textContent()).toBe('Tap on the beat a few times');
+    // A real mouse click is one tap (its pointerdown), not two.
+    await tap.click();
+    await expect.poll(() => hint.textContent()).toBe('Keep tapping on the beat');
+    // Holding Enter repeats keydown: still one tap per press. 0.5 s later, a second press: 120.
+    await page.waitForTimeout(500);
+    await tap.focus();
+    await page.keyboard.down('Enter');
+    for (let i = 0; i < 5; i++) await tap.dispatchEvent('keydown', { key: 'Enter', repeat: true, bubbles: true });
+    await page.keyboard.up('Enter');
+    await expect.poll(async () => Number((await hint.textContent())!.replace(/\D/g, ''))).toBeGreaterThan(100);
+    expect(Number((await hint.textContent())!.replace(/\D/g, ''))).toBeLessThan(140);
+    // A click with no press behind it (assistive input) counts as a tap. After a pause longer than
+    // the tap reset, that tap starts a new sequence, so the hint changes whatever the timing.
+    await page.waitForTimeout(2700);
+    expect(await hint.textContent()).toMatch(/^Tapped/);
+    await tap.evaluate((b: HTMLElement) => b.click());
+    await expect.poll(() => hint.textContent()).toBe('Keep tapping on the beat');
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
+  it('steps the tempo up at sam while the tabla plays', async () => {
+    const { page, errors } = await openApp(browser, PHONE);
+    // Dadra (6 matras) at 320: a cycle lasts about 1.1 s.
+    await page.locator('#theka-select').selectOption('t72');
+    await page.getByRole('button', { name: '320' }).click();
+    await page.locator('summary', { hasText: 'Practice' }).click();
+    await page.getByRole('switch', { name: /Gradual tempo change/ }).click();
+    await page.getByRole('slider', { name: 'Every' }).fill('1');
+    await page.getByRole('slider', { name: 'Step' }).fill('10');
+    await page.getByRole('slider', { name: 'Target tempo' }).fill('340');
+    await page.getByRole('button', { name: 'Play tabla' }).click();
+    await page.getByRole('button', { name: 'Stop tabla' }).waitFor({ timeout: 20_000 });
+    await expect.poll(() => page.locator('.tempo__number').first().textContent(), { timeout: 10_000 }).toBe('340');
+    await page.getByText('At the target, 340').waitFor();
+    await page.getByRole('button', { name: 'Stop tabla' }).click();
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+});
+
+describe('practice log and foot pedal', () => {
+  it('shows logged sessions and the week, exports and clears them', async () => {
+    const context = await browser.newContext(PHONE);
+    const now = Date.now();
+    await context.addInitScript((t: number) => {
+      if (localStorage.getItem('sursangat:practice') === null) {
+        localStorage.setItem(
+          'sursangat:practice',
+          JSON.stringify([
+            { start: t - 26 * 3600e3, seconds: 900, thekas: ['Ektaal'], tempoMin: 40, tempoMax: 40 },
+            { start: t - 3600e3, seconds: 1500, thekas: ['Teentaal', 'Jhaptaal'], tempoMin: 100, tempoMax: 160 },
+          ]),
+        );
+      }
+    }, now);
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto(appUrl() + '#practice');
+    await page.getByRole('heading', { name: 'Sessions' }).waitFor();
+    await page.getByText('Teentaal, Jhaptaal · 100–160').waitFor();
+    await page.getByText('Ektaal · 40').waitFor();
+    expect(await page.locator('.week__day').count()).toBe(7);
+    expect(await page.locator('dt:has-text("Streak") + dd').textContent()).toMatch(/^\d+ days?\b/);
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export CSV' }).click();
+    expect((await download).suggestedFilename()).toMatch(/^sursangat-practice-\d{4}-\d\d-\d\d\.csv$/);
+    await page.getByRole('button', { name: 'Clear log…' }).click();
+    await page.getByRole('button', { name: 'Delete all sessions' }).click();
+    await page.getByText('No sessions yet.').waitFor();
+    expect(await page.evaluate(() => localStorage.getItem('sursangat:practice'))).toBe('[]');
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  it('saves a cleared log once storage works again, so a reload does not restore it', async () => {
+    const context = await browser.newContext(PHONE);
+    await context.addInitScript((t: number) => {
+      if (sessionStorage.getItem('seeded')) return;
+      sessionStorage.setItem('seeded', '1');
+      localStorage.setItem('sursangat:practice', JSON.stringify([{ start: t, seconds: 900, thekas: ['Ektaal'], tempoMin: 40, tempoMax: 40 }]));
+      const setItem = Storage.prototype.setItem;
+      const w = window as unknown as { failLog: boolean };
+      w.failLog = true;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (w.failLog && key === 'sursangat:practice') throw new DOMException('full', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+    }, Date.now() - 3600e3);
+    const page = await context.newPage();
+    await page.goto(appUrl() + '#practice');
+    await page.getByText('Ektaal · 40').waitFor();
+    await page.getByRole('button', { name: 'Clear log…' }).click();
+    await page.getByRole('button', { name: 'Delete all sessions' }).click();
+    await page.getByText("The practice log couldn't be saved").waitFor();
+    // Storage works again while the app stays open: the cleared log is saved without a hide.
+    await page.evaluate(() => {
+      (window as unknown as { failLog: boolean }).failLog = false;
+    });
+    await page.getByText("The practice log couldn't be saved").waitFor({ state: 'detached', timeout: 10_000 });
+    await page.reload();
+    await page.getByText('No sessions yet.').waitFor();
+    await context.close();
+  });
+
+  it('logs a session saved while the app was hidden, once, on the next start', async () => {
+    const context = await browser.newContext(PHONE);
+    const start = Date.now() - 3600e3;
+    await context.addInitScript((t: number) => {
+      if (sessionStorage.getItem('seeded')) return;
+      sessionStorage.setItem('seeded', '1');
+      // The single-entry form an earlier version wrote.
+      localStorage.setItem('sursangat:practice-pending', JSON.stringify({ start: t, seconds: 600, thekas: ['Rupak'], tempoMin: 80, tempoMax: 80 }));
+    }, start);
+    const page = await context.newPage();
+    await page.goto(appUrl() + '#practice');
+    await page.getByText('Rupak · 80').waitFor();
+    expect(await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))).toBeNull();
+    await page.reload();
+    await page.getByText('Rupak · 80').waitFor();
+    expect(await page.getByText('Rupak · 80').count()).toBe(1);
+    await context.close();
+  });
+
+  it('keeps the hidden-app copy, and warns, when the log cannot be saved', async () => {
+    const context = await browser.newContext(PHONE);
+    await context.addInitScript((t: number) => {
+      localStorage.setItem('sursangat:practice-pending', JSON.stringify([{ start: t, seconds: 600, thekas: ['Rupak'], tempoMin: 80, tempoMax: 80 }]));
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (key === 'sursangat:practice') throw new DOMException('full', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+    }, Date.now() - 3600e3);
+    const page = await context.newPage();
+    await page.goto(appUrl() + '#practice');
+    await page.getByText('Rupak · 80').waitFor();
+    await page.getByText("The practice log couldn't be saved").waitFor();
+    expect(await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))).not.toBeNull();
+    await context.close();
+  });
+
+  it('keeps the part split off a 31-day session when the app is hidden and its save fails', async () => {
+    const context = await browser.newContext(PHONE);
+    await context.addInitScript(() => {
+      const setItem = Storage.prototype.setItem;
+      const w = window as unknown as { failLog: boolean; hide: () => void };
+      w.failLog = false;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (w.failLog && key === 'sursangat:practice') throw new DOMException('full', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+      let hidden = false;
+      Object.defineProperty(document, 'visibilityState', { get: () => (hidden ? 'hidden' : 'visible') });
+      w.hide = () => {
+        hidden = true;
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+    });
+    const page = await context.newPage();
+    await page.clock.install();
+    await page.goto(appUrl());
+    await page.getByRole('button', { name: 'Play tanpura' }).click();
+    await expect.poll(() => page.locator('.practice-link__clock').textContent(), { timeout: 20_000 }).toMatch(/^0:0[1-9]$/);
+    // Stop the clock so no refresh runs, then move it on 32 days without firing timers.
+    const t = await page.evaluate(() => Date.now());
+    await page.clock.pauseAt(t + 1000);
+    // The log was saved until now; from here its writes fail.
+    await page.evaluate(() => {
+      (window as unknown as { failLog: boolean }).failLog = true;
+    });
+    await page.clock.setSystemTime(t + 1000 + 32 * 24 * 3600e3);
+    await page.evaluate(() => (window as unknown as { hide: () => void }).hide());
+    const copies = JSON.parse((await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))) ?? '[]') as { seconds: number }[];
+    // The 31-day part that couldn't be logged, and the open part after it.
+    expect(copies.map((c) => c.seconds > 30 * 24 * 3600)).toEqual([true, false]);
+    // On the next start (log writes work again), both parts are logged and the copies removed.
+    const seconds = copies.map((c) => c.seconds);
+    await page.reload();
+    await expect
+      .poll(async () => JSON.parse((await page.evaluate(() => localStorage.getItem('sursangat:practice'))) ?? '[]').map((e: { seconds: number }) => e.seconds).sort((x: number, y: number) => y - x))
+      .toEqual(seconds);
+    expect(await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))).toBeNull();
+    await context.close();
+  });
+
+  it('keeps the copy of a paused session that expires as the app is hidden and fails to save', async () => {
+    const context = await browser.newContext(PHONE);
+    await context.addInitScript(() => {
+      const setItem = Storage.prototype.setItem;
+      const w = window as unknown as { failLog: boolean; hide: () => void };
+      w.failLog = false;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (w.failLog && key === 'sursangat:practice') throw new DOMException('full', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+      let hidden = false;
+      Object.defineProperty(document, 'visibilityState', { get: () => (hidden ? 'hidden' : 'visible') });
+      w.hide = () => {
+        hidden = true;
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+    });
+    const page = await context.newPage();
+    await page.clock.install();
+    await page.goto(appUrl());
+    await page.getByRole('button', { name: 'Play tanpura' }).click();
+    await expect.poll(() => page.locator('.practice-link__clock').textContent(), { timeout: 20_000 }).toMatch(/^0:0[1-9]$/);
+    // 40 s of playing, then the clock stops, so no refresh runs from here.
+    const t = await page.evaluate(() => Date.now());
+    await page.clock.pauseAt(t + 40_000);
+    await page.getByRole('button', { name: 'Stop tanpura' }).click();
+    // The pause runs past the resume window (time moves without firing timers); writes fail.
+    await page.evaluate(() => {
+      (window as unknown as { failLog: boolean }).failLog = true;
+    });
+    await page.clock.setSystemTime(t + 40_000 + 130_000);
+    await page.evaluate(() => (window as unknown as { hide: () => void }).hide());
+    const copies = JSON.parse((await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))) ?? '[]') as { seconds: number }[];
+    expect(copies.map((c) => c.seconds >= 40)).toEqual([true]);
+    await context.close();
+  });
+
+  it('keeps a copy of every session, and refreshes the open one, while the log cannot be saved', async () => {
+    const context = await browser.newContext(PHONE);
+    await context.addInitScript(() => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (key === 'sursangat:practice') throw new DOMException('full', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+      // Let the test hide the page and move the clock on.
+      let hidden = false;
+      Object.defineProperty(document, 'visibilityState', { get: () => (hidden ? 'hidden' : 'visible') });
+      (window as unknown as { hide: () => void }).hide = () => {
+        hidden = true;
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+    });
+    const page = await context.newPage();
+    await page.goto(appUrl());
+    await page.getByRole('button', { name: 'Play tanpura' }).click();
+    await expect.poll(() => page.locator('.practice-link__clock').textContent(), { timeout: 20_000 }).toMatch(/^0:0[1-9]$/);
+    // A first session of 40 s ends after a pause longer than two minutes; its save fails.
+    await page.clock.install();
+    await page.clock.runFor(40_000);
+    await page.getByRole('button', { name: 'Stop tanpura' }).click();
+    await page.clock.runFor(130_000);
+    const copies = async () => JSON.parse((await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))) ?? '[]') as { start: number; seconds: number }[];
+    // The finished session couldn't be logged, so it waits among the copies.
+    // (The app's once-a-second refresh was set before the fake clock, so it runs on real time.)
+    await expect.poll(async () => (await copies()).length, { timeout: 5_000 }).toBe(1);
+    const [ended] = await copies();
+    expect(ended!.seconds).toBeGreaterThanOrEqual(40);
+    // A second session of 40 s, then the app is hidden: its copy is still written.
+    await page.getByRole('button', { name: 'Play tanpura' }).click();
+    await page.getByRole('button', { name: 'Stop tanpura' }).waitFor({ timeout: 20_000 });
+    await page.clock.runFor(40_000);
+    await page.evaluate(() => (window as unknown as { hide: () => void }).hide());
+    const open = async () => (await copies()).filter((c) => c.start !== ended!.start);
+    expect(await copies()).toContainEqual(ended); // the other session's copy is kept
+    const first = await open();
+    expect(first).toHaveLength(1);
+    expect(first[0]!.seconds).toBeGreaterThanOrEqual(40);
+    // Still hidden and playing: the session's own copy is refreshed, not kept at the first snapshot.
+    await page.clock.runFor(20_000);
+    await expect.poll(async () => (await open()).map((c) => c.seconds >= first[0]!.seconds + 15), { timeout: 5_000 }).toEqual([true]);
+    expect(await copies()).toContainEqual(ended);
+    await context.close();
+  });
+
+  it('times the session in the top bar while playing', async () => {
+    const { page, errors } = await openApp(browser, PHONE);
+    await page.getByRole('button', { name: 'Play tanpura' }).click();
+    await page.getByRole('button', { name: 'Stop tanpura' }).waitFor({ timeout: 20_000 });
+    await expect.poll(() => page.locator('.practice-link__clock').textContent(), { timeout: 5000 }).toMatch(/^0:0[1-9]$/);
+    await page.getByRole('button', { name: 'Stop tanpura' }).click();
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
+  it('plays and stops from a page-turner pedal once turned on', async () => {
+    const { page, errors } = await openApp(browser, { viewport: { width: 1024, height: 768 } }, '#settings');
+    await page.getByRole('switch', { name: /Use a foot pedal/ }).click();
+    await page.getByLabel(/Right pedal/).selectOption('toggle-tanpura');
+    await page.evaluate(() => (location.hash = ''));
+    await page.locator('#master-title').waitFor();
+    await page.locator('body').click({ position: { x: 2, y: 2 } });
+    await page.keyboard.press('PageDown');
+    await page.getByRole('button', { name: 'Stop tanpura' }).waitFor({ timeout: 20_000 });
+    await page.keyboard.press('PageDown');
+    await page.getByRole('button', { name: 'Play tanpura' }).waitFor();
+    // With the tempo slider focused, the pedal still acts and the slider keeps its value.
+    const slider = page.locator('.tempo input[type="range"]').first();
+    await slider.focus();
+    const value = await slider.inputValue();
+    await page.keyboard.press('PageDown');
+    await page.getByRole('button', { name: 'Stop tanpura' }).waitFor({ timeout: 20_000 });
+    expect(await slider.inputValue()).toBe(value);
+    // Held down, the pedal acts once: the repeats are swallowed (so the page doesn't scroll), and
+    // they don't stop the tanpura again.
+    const swallowed = await slider.evaluate((el) =>
+      [0, 1, 2].map(() => !el.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', repeat: true, bubbles: true, cancelable: true }))),
+    );
+    expect(swallowed).toEqual([true, true, true]);
+    await page.waitForTimeout(300);
+    await page.getByRole('button', { name: 'Stop tanpura' }).waitFor();
+    await page.keyboard.press('PageDown');
+    await page.getByRole('button', { name: 'Play tanpura' }).waitFor();
+    await page.locator('body').click({ position: { x: 2, y: 2 } });
+    // The left pedal defaults to play/pause everything.
+    await page.keyboard.press('PageUp');
+    await page.getByRole('button', { name: 'Pause all' }).waitFor({ timeout: 20_000 });
+    await page.keyboard.press('PageUp');
+    await page.getByRole('button', { name: 'Play all' }).waitFor();
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+});
