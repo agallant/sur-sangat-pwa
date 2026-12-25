@@ -14,6 +14,9 @@ export const PRACTICE_KEY = 'sursangat:practice';
  */
 export const PENDING_KEY = 'sursangat:practice-pending';
 const storage = new JsonStore();
+/** How often a log that failed to save is tried again. */
+const RETRY_MS = 5000;
+let lastRetry = 0;
 
 const loaded = loadLog();
 /** Every logged session, oldest first. */
@@ -121,10 +124,6 @@ effect(() => {
   tracker.update(playingState(), Date.now());
   refresh();
 });
-
-/** How often a log that failed to save is tried again. */
-const RETRY_MS = 5000;
-let lastRetry = 0;
 
 function refresh(): void {
   const now = Date.now();
