@@ -163,19 +163,23 @@ describe('stroke detail', () => {
   });
 
   it('plays each stroke through a low-pass set by its level', async () => {
-    // Teentaal at 120 with no variation: sam is accented, the khali's Ta is not.
-    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 });
+    // Teentaal at 120 with no variation: sam is accented, the khali's Ta is not. At 48 kHz the
+    // cutoffs aren't capped by the sample rate, so different levels must give different cutoffs.
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 }, undefined, undefined, 48_000);
     inst.start(0);
     run(4.6);
     const levels = new Set<number>();
+    const cutoffs = new Set<number>();
     for (const src of ctx.sources) {
       const tone = src.connections[0] as FakeBiquad;
       const level = voiceGain(src).gain.events[0]!.value;
       levels.add(Number(level.toFixed(3)));
       expect(tone.type).toBe('lowpass');
       expect(tone.frequency.value).toBeCloseTo(Math.min(toneCutoffHz(level), ctx.sampleRate * 0.45), 6);
+      cutoffs.add(Math.round(tone.frequency.value));
     }
     expect(levels.size).toBeGreaterThan(1); // more than one level was checked
+    expect(cutoffs.size).toBeGreaterThan(1); // and each got its own cutoff
   });
 
   it('plays the same exact sample every time when natural variation is off', async () => {
@@ -188,8 +192,8 @@ describe('stroke detail', () => {
   });
 });
 
-async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')!.parsed, renderer: StrokeRenderer = inlineStrokeRenderer()) {
-  const ctx = new FakeAudioContext({ sampleRate: SR });
+async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')!.parsed, renderer: StrokeRenderer = inlineStrokeRenderer(), sampleRate = SR) {
+  const ctx = new FakeAudioContext({ sampleRate });
   ctx.state = 'running';
   const ticker = new ManualTicker();
   const inst = new TablaInstrument(renderer, (c) => new LookaheadClock(() => c.currentTime, ticker, { lookahead: 0.2 }));
@@ -342,6 +346,49 @@ describe('TablaInstrument', () => {
       expect(heard[0]![1]).toBeGreaterThanOrEqual(4 - 0.03);
       expect(heard[0]![1]).toBeLessThan(4.1);
       expect(inst.tempo).toBe(120);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a queued ramp step when the player changes the tempo before it is heard', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const ramp = { on: true, step: 20, every: 1, target: 120 };
+    const { inst, run } = await setup({ tempo: 60, variation: 0, ramp }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: number[] = [];
+      inst.onTempoChange((t) => heard.push(t));
+      inst.start(0);
+      // Just before sam at 4 s: the lookahead has queued sam at 80, not yet announced.
+      run(3.9);
+      expect(inst.tempo).toBe(80);
+      // The player turns the ramp off and picks 70.
+      inst.setConfig({ ...DEFAULT_TABLA, tempo: 70, variation: 0, ramp: { ...ramp, on: false } });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(heard).toEqual([]); // the step to 80 never reaches the settings
+      expect(inst.tempo).toBe(70);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('applies a tempo the player chooses even when the settings already show it', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const ramp = { on: true, step: 20, every: 1, target: 120 };
+    const { inst, run } = await setup({ tempo: 60, variation: 0, ramp }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: number[] = [];
+      inst.onTempoChange((t) => heard.push(t));
+      inst.start(0);
+      run(3.9);
+      expect(inst.tempo).toBe(80); // queued, while 60 is still shown
+      // The player picks 60, which the settings already hold: setConfig alone would see no change.
+      inst.chooseTempo(60);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(heard).toEqual([]);
+      expect(inst.tempo).toBe(60);
     } finally {
       vi.useRealTimers();
     }

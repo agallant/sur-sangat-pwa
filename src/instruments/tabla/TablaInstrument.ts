@@ -139,6 +139,23 @@ export class TablaInstrument implements Instrument {
     return () => this.tempoListeners.delete(listener);
   }
 
+  /**
+   * The player chose this tempo. Applied even when the settings already hold it: a ramp step can
+   * be scheduled (in the lookahead) but not yet heard, so the tempo shown isn't the one queued.
+   */
+  chooseTempo(tempo: number): void {
+    if (this.ctx) this.applyTempo(tempo);
+  }
+
+  /** Sets the tempo from now on, dropping ramp steps queued but not yet announced. */
+  private applyTempo(tempo: number): void {
+    // A step announced after this would overwrite the player's tempo in the settings.
+    for (const t of this.tempoTimers) clearTimeout(t);
+    this.tempoTimers.clear();
+    this.sequencer?.setTempo(tempo, (this.ctx as AudioContext).currentTime);
+    this.scheduledTempo = this.sequencer?.currentTempo ?? 0;
+  }
+
   async attach(ctx: BaseAudioContext, output: AudioNode): Promise<void> {
     this.ctx = ctx;
     this.clock = this.makeClock(ctx);
@@ -178,8 +195,7 @@ export class TablaInstrument implements Instrument {
         // past it if the lookahead ran ahead.
         this.echoTempo = null;
       } else {
-        this.sequencer?.setTempo(config.tempo, (this.ctx as AudioContext).currentTime);
-        this.scheduledTempo = this.sequencer?.currentTempo ?? 0;
+        this.applyTempo(config.tempo);
       }
     }
     if (!sameRamp(prev.ramp, config.ramp)) this.sequencer?.setRamp(rampOf(config.ramp));
