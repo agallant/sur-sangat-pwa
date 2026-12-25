@@ -18,7 +18,7 @@ what's next is tracked here, honestly:
 | Tanpura: Sa from A2 to B4, fine tuning, concert pitch A = 415–466 Hz, pure or equal-tempered intervals, Pa/Ma/Ni/off, Hindustani and Carnatic plucking | ✅ Working |
 | Tabla: 60-entry theka library ([sources](docs/TAALS.md)), 10–600 matras/min, laya, dayan and bayan levels, teep, beat display | ✅ Working |
 | Presets (10 to start, up to 50), your own thekas, JSON backup and restore | ✅ Working |
-| Keyboard shortcuts (listed in Settings), browser tests at phone, tablet and desktop sizes | ✅ Working |
+| Keyboard shortcuts (listed in Settings), browser tests at phone, tablet and desktop sizes in Chromium and WebKit (Safari's engine) | ✅ Working |
 | Keeps the screen on while playing (Screen Wake Lock: Safari on iOS 16.4+, home-screen app on iOS 18.4+), on by default | ✅ Working |
 | Synthesized sound, no recordings: adjustable bayan glide on Ge, shimmering dayan overtones, softer strokes darker, tanpura jawari swirl and pitch settle. No CC0 tabla recordings were found, so every sound is synthesized | ✅ Working |
 | Practice tools: gradual tempo increase at sam (step, every how many cycles, up to a target), tap tempo, and a count-in before the theka starts | ✅ Working |
@@ -49,14 +49,17 @@ npm run build      # static site in dist/
 npm run test:e2e   # browser tests (below)
 ```
 
-The browser tests build the site as GitHub Pages serves it, preview it, and drive Playwright's
-Chromium at seven sizes, from a 360 px phone to a desktop, portrait and landscape. They check that
-every screen fits with no sideways scrolling, that tap targets are at least 44 × 44 px, that there
-are no console errors, that both instruments play and fall silent on Stop all, that the beat
+The browser tests build the site as GitHub Pages serves it, preview it, and drive it in two
+engines: Chromium, and WebKit (Safari's engine, the one every iPhone and iPad browser uses). In
+each they cover seven sizes, from a 360 px phone to a desktop, portrait and landscape. They check
+that every screen fits with no sideways scrolling, that tap targets are at least 44 × 44 px, that
+there are no console errors, that both instruments play and fall silent on Stop all, that the beat
 display follows the tabla, that keyboard shortcuts work, and that the app opens and plays offline.
-They need a Playwright Chromium (`npx playwright install chromium`, once per Playwright version,
-so again after an upgrade), so CI's `npm test` doesn't run them. To use a Chromium that's already
-installed instead, give its path: `CHROMIUM_PATH=/path/to/chromium npm run test:e2e`.
+CI runs them on every pull request, after the unit tests. Locally they need Playwright's browsers
+(`npx playwright install --with-deps chromium webkit`, once per Playwright version, so again after
+an upgrade). `npm run test:e2e:chromium` or `npm run test:e2e:webkit` runs one engine. To use a
+Chromium that's already installed instead, give its path:
+`CHROMIUM_PATH=/path/to/chromium npm run test:e2e`.
 
 ### Keyboard shortcuts
 
