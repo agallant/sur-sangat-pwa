@@ -389,6 +389,25 @@ describe('TablaInstrument', () => {
     }
   });
 
+  it('reports at the stop a beat that sounded but whose report had not run yet', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0 }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: unknown[] = [];
+      inst.onHeard((h) => heard.push(h.theka));
+      inst.start(0);
+      run(1); // the first beat has sounded; the timers (a busy main thread) haven't run
+      expect(heard).toEqual([]);
+      inst.stop(ctx.currentTime);
+      expect(heard).toEqual([four]);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(heard).toEqual([four]); // once
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('drops a queued ramp step when the player changes the tempo before it is heard', async () => {
     const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
     const ramp = { on: true, step: 20, every: 1, target: 120 };

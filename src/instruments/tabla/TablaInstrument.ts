@@ -114,7 +114,8 @@ export class TablaInstrument implements Instrument {
   private readonly heardListeners = new Set<(heard: HeardBeat) => void>();
   /** Theka and tempo of the last beat queued for `onHeard`, so each change is reported once. */
   private scheduledHeard: HeardBeat | null = null;
-  private readonly heardTimers = new Set<ReturnType<typeof setTimeout>>();
+  /** Reports waiting for their beat to sound, with the beat's audio time. */
+  private readonly heardTimers = new Map<ReturnType<typeof setTimeout>, { time: number; heard: HeardBeat }>();
   private countInEnd = 0;
   private readonly task: ScheduleTask = (until, now) => this.schedule(until, now);
 
@@ -244,7 +245,11 @@ export class TablaInstrument implements Instrument {
     this.countInEnd = 0;
     for (const t of this.tempoTimers) clearTimeout(t);
     this.tempoTimers.clear();
-    for (const t of this.heardTimers) clearTimeout(t);
+    for (const [t, pending] of this.heardTimers) {
+      clearTimeout(t);
+      // A beat that sounded before the stop was heard, even if its timer hasn't run yet.
+      if (pending.time < when) for (const l of this.heardListeners) l(pending.heard);
+    }
     this.heardTimers.clear();
     this.scheduledHeard = null;
     // Drop beats scheduled after the stop, so the display doesn't run on.
@@ -294,7 +299,7 @@ export class TablaInstrument implements Instrument {
           this.heardTimers.delete(timer);
           for (const l of this.heardListeners) l(heard);
         }, Math.max(0, (b.time - now) * 1000));
-        this.heardTimers.add(timer);
+        this.heardTimers.set(timer, { time: b.time, heard });
       }
     }
     for (const s of strokes) this.play(s, now);

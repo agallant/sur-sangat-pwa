@@ -311,6 +311,24 @@ describe('practice log and foot pedal', () => {
     await context.close();
   });
 
+  it('keeps the hidden-app copy, and warns, when the log cannot be saved', async () => {
+    const context = await browser.newContext(PHONE);
+    await context.addInitScript((t: number) => {
+      localStorage.setItem('sursangat:practice-pending', JSON.stringify({ start: t, seconds: 600, thekas: ['Rupak'], tempoMin: 80, tempoMax: 80 }));
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (key === 'sursangat:practice') throw new DOMException('full', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+    }, Date.now() - 3600e3);
+    const page = await context.newPage();
+    await page.goto(appUrl() + '#practice');
+    await page.getByText('Rupak · 80').waitFor();
+    await page.getByText("The practice log couldn't be saved").waitFor();
+    expect(await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))).not.toBeNull();
+    await context.close();
+  });
+
   it('times the session in the top bar while playing', async () => {
     const { page, errors } = await openApp(browser, PHONE);
     await page.getByRole('button', { name: 'Play tanpura' }).click();

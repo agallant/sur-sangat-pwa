@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_ENTRIES,
+  MAX_SESSION_S,
   MAX_THEKAS,
   PracticeTracker,
   RESUME_GAP_MS,
@@ -104,6 +105,15 @@ describe('PracticeTracker', () => {
 });
 
 describe('practice log', () => {
+  it('keeps a session longer than a day through a reload', () => {
+    const T0 = Date.UTC(2026, 0, 5, 9);
+    const { t, entries } = tracker();
+    t.update(on(), T0);
+    t.flush(T0 + 25 * 3600 * S);
+    expect(sanitizeLog(JSON.parse(JSON.stringify(entries)))[0]!.seconds).toBe(25 * 3600);
+    expect(sanitizeLog([{ start: T0, seconds: MAX_SESSION_S + 1, thekas: [] }])).toEqual([]);
+  });
+
   it('keeps every theka a session can record through a reload', () => {
     const T0 = Date.UTC(2026, 0, 5, 9);
     const { t, entries } = tracker();

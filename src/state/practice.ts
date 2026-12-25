@@ -24,6 +24,8 @@ export const MAX_ENTRIES = 1000;
 export const RESUME_GAP_MS = 2 * 60 * 1000;
 /** Sessions shorter than this aren't logged. */
 export const MIN_SESSION_S = 30;
+/** Longest session the stored log accepts: far beyond any real session, which a pause ends. */
+export const MAX_SESSION_S = 31 * 24 * 3600;
 /** Most theka names kept for one session (well above what a session plays). */
 export const MAX_THEKAS = 100;
 /** Longest theka name kept. */
@@ -144,7 +146,7 @@ export function sanitizeLog(input: unknown): PracticeEntry[] {
     const o = raw as Record<string, unknown>;
     const start = num(o.start);
     const seconds = num(o.seconds);
-    if (start === null || seconds === null || start <= 0 || seconds <= 0 || seconds > 24 * 3600) continue;
+    if (start === null || seconds === null || start <= 0 || seconds <= 0 || seconds > MAX_SESSION_S) continue;
     const thekas = Array.isArray(o.thekas) ? o.thekas.filter((t): t is string => typeof t === 'string').map((t) => t.slice(0, MAX_NAME)).slice(0, MAX_THEKAS) : [];
     const tMin = num(o.tempoMin);
     const tMax = num(o.tempoMax);

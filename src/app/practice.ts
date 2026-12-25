@@ -3,7 +3,7 @@ import type { HeardBeat } from '../instruments/tabla/TablaInstrument';
 import { THEKAS } from '../music/tabla/catalog';
 import { JsonStore } from '../services/storage/localStore';
 import { PracticeTracker, addEntry, sanitizeLog, type PlayingState, type PracticeEntry } from '../state/practice';
-import { settings, userThekas } from '../state/store';
+import { findTheka, settings, userThekas } from '../state/store';
 import { engineState, tabla } from './engine';
 
 export const PRACTICE_KEY = 'sursangat:practice';
@@ -14,10 +14,11 @@ export const PRACTICE_KEY = 'sursangat:practice';
 export const PENDING_KEY = 'sursangat:practice-pending';
 const storage = new JsonStore();
 
+const loaded = loadLog();
 /** Every logged session, oldest first. */
-export const practiceLog = signal<PracticeEntry[]>(loadLog());
+export const practiceLog = signal<PracticeEntry[]>(loaded.log);
 /** False when the last save of the log failed. */
-export const practiceSaved = signal(true);
+export const practiceSaved = signal(loaded.saved);
 
 /** Seconds of playing time in the current session, refreshed every second while it runs. */
 export const sessionSeconds = signal(0);
@@ -30,24 +31,36 @@ export const goalReached = computed(() => {
 /** The theka and tempo the tabla was last heard playing, or null before its first beat. */
 const heard = signal<{ theka: string; tempo: number } | null>(null);
 
-function loadLog(): PracticeEntry[] {
+function loadLog(): { log: PracticeEntry[]; saved: boolean } {
   const log = sanitizeLog(storage.read(PRACTICE_KEY));
   // A session the browser was closed on while hidden, saved when the app was hidden.
   const [pending] = sanitizeLog([storage.read(PENDING_KEY)]);
-  if (!pending) return log;
-  const next = log.some((e) => e.start === pending.start) ? log : addEntry(log, pending);
-  if (storage.write(PRACTICE_KEY, next)) storage.remove(PENDING_KEY);
-  return next;
+  if (!pending) return { log, saved: true };
+  if (log.some((e) => e.start === pending.start)) {
+    storage.remove(PENDING_KEY); // already in the log
+    return { log, saved: true };
+  }
+  const next = addEntry(log, pending);
+  // If the log can't be saved, the copy stays, to be tried again on the next start.
+  const saved = storage.write(PRACTICE_KEY, next);
+  if (saved) storage.remove(PENDING_KEY);
+  return { log: next, saved };
 }
 
-function save(log: PracticeEntry[]): void {
+function save(log: PracticeEntry[]): boolean {
   practiceLog.value = log;
   practiceSaved.value = storage.write(PRACTICE_KEY, log);
+  return practiceSaved.value;
+}
+
+/** Drops the hidden-app copy, unless the log failed to save and the copy may be all there is. */
+function dropPending(): void {
+  if (practiceSaved.peek()) storage.remove(PENDING_KEY);
 }
 
 const tracker = new PracticeTracker((entry) => {
   save(addEntry(practiceLog.peek(), entry));
-  storage.remove(PENDING_KEY);
+  dropPending();
 });
 
 function playingState(): PlayingState {
@@ -65,8 +78,19 @@ export function clearPracticeLog(): void {
   refresh();
 }
 
+/** Names of thekas chosen while the app runs, kept so a theka deleted mid-play keeps its name. */
+const chosenNames = new WeakMap<HeardBeat['theka'], string>();
+effect(() => {
+  const theka = findTheka(settings.value.tabla.thekaId);
+  if (theka) chosenNames.set(theka.parsed, theka.name);
+});
+
 function nameOf(theka: HeardBeat['theka']): string {
-  return (THEKAS.find((t) => t.parsed === theka) ?? userThekas.peek().find((t) => t.parsed === theka))?.name ?? 'Theka';
+  return (
+    chosenNames.get(theka) ??
+    (THEKAS.find((t) => t.parsed === theka) ?? userThekas.peek().find((t) => t.parsed === theka))?.name ??
+    'Theka'
+  );
 }
 
 tabla.onHeard((beat) => {
@@ -91,9 +115,11 @@ function refresh(): void {
 }
 
 function checkpoint(now: number): void {
+  // After a failed save, the copy may hold a logged session: retry the log before replacing it.
+  if (!practiceSaved.peek() && !save(practiceLog.peek())) return;
   const entry = tracker.snapshot(now);
   if (entry) storage.write(PENDING_KEY, entry);
-  else storage.remove(PENDING_KEY);
+  else dropPending();
 }
 
 if (typeof window !== 'undefined') {
@@ -101,7 +127,7 @@ if (typeof window !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
     // Hidden: keep a copy in case the browser is killed. Back: the session carries on as usual.
     if (document.visibilityState === 'hidden') checkpoint(Date.now());
-    else storage.remove(PENDING_KEY);
+    else dropPending();
   });
   // Closing the app ends the session; it is logged if it was long enough.
   window.addEventListener('pagehide', () => tracker.flush(Date.now()));
