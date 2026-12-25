@@ -4,7 +4,7 @@ import { inject } from 'vitest';
 /** The preview's URL for the app, e.g. http://127.0.0.1:4173/sur-sangat-pwa/. */
 export const appUrl = (): string => inject('baseUrl');
 
-/** The engine under test: E2E_BROWSER=webkit runs Safari's engine, anything else Chromium. */
+/** The engine under test: E2E_BROWSER=webkit runs Safari's engine, anything else Chromium. vitest.e2e.config.ts sets it from `--mode`. */
 export const engine: 'chromium' | 'webkit' = process.env.E2E_BROWSER === 'webkit' ? 'webkit' : 'chromium';
 
 /**
