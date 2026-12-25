@@ -329,6 +329,42 @@ describe('practice log and foot pedal', () => {
     await context.close();
   });
 
+  it('still saves a hidden-app copy when the log cannot be saved and no copy exists', async () => {
+    const context = await browser.newContext(PHONE);
+    await context.addInitScript(() => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (key === 'sursangat:practice') throw new DOMException('full', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+      // Let the test hide the page and move the clock on.
+      let hidden = false;
+      Object.defineProperty(document, 'visibilityState', { get: () => (hidden ? 'hidden' : 'visible') });
+      (window as unknown as { hide: () => void }).hide = () => {
+        hidden = true;
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+    });
+    const page = await context.newPage();
+    await page.goto(appUrl());
+    await page.getByRole('button', { name: 'Play tanpura' }).click();
+    await expect.poll(() => page.locator('.practice-link__clock').textContent(), { timeout: 20_000 }).toMatch(/^0:0[1-9]$/);
+    // A first session of 40 s ends after a pause longer than two minutes; its save fails.
+    await page.clock.install();
+    await page.clock.runFor(40_000);
+    await page.getByRole('button', { name: 'Stop tanpura' }).click();
+    await page.clock.runFor(130_000);
+    expect(await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))).toBeNull();
+    // A second session of 40 s, then the app is hidden: its copy is still written.
+    await page.getByRole('button', { name: 'Play tanpura' }).click();
+    await page.getByRole('button', { name: 'Stop tanpura' }).waitFor({ timeout: 20_000 });
+    await page.clock.runFor(40_000);
+    await page.evaluate(() => (window as unknown as { hide: () => void }).hide());
+    const copy = await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'));
+    expect(JSON.parse(copy ?? 'null')).toMatchObject({ seconds: expect.any(Number) });
+    await context.close();
+  });
+
   it('times the session in the top bar while playing', async () => {
     const { page, errors } = await openApp(browser, PHONE);
     await page.getByRole('button', { name: 'Play tanpura' }).click();

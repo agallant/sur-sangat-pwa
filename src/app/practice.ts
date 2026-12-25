@@ -49,8 +49,10 @@ function loadLog(): { log: PracticeEntry[]; saved: boolean } {
 
 function save(log: PracticeEntry[]): boolean {
   practiceLog.value = log;
-  practiceSaved.value = storage.write(PRACTICE_KEY, log);
-  return practiceSaved.value;
+  // A local, not a read of the signal: save runs inside the tracker effect, which mustn't subscribe.
+  const saved = storage.write(PRACTICE_KEY, log);
+  practiceSaved.value = saved;
+  return saved;
 }
 
 /** Drops the hidden-app copy, unless the log failed to save and the copy may be all there is. */
@@ -115,8 +117,9 @@ function refresh(): void {
 }
 
 function checkpoint(now: number): void {
-  // After a failed save, the copy may hold a logged session: retry the log before replacing it.
-  if (!practiceSaved.peek() && !save(practiceLog.peek())) return;
+  // After a failed save, a copy already there may hold a logged session: retry the log before
+  // replacing it, and keep it if the log still can't be saved. With no copy, write this one.
+  if (!practiceSaved.peek() && !save(practiceLog.peek()) && storage.read(PENDING_KEY) !== undefined) return;
   const entry = tracker.snapshot(now);
   if (entry) storage.write(PENDING_KEY, entry);
   else dropPending();
