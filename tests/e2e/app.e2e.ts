@@ -281,7 +281,7 @@ describe('practice log and foot pedal', () => {
     await page.getByText('Teentaal, Jhaptaal · 100–160').waitFor();
     await page.getByText('Ektaal · 40').waitFor();
     expect(await page.locator('.week__day').count()).toBe(7);
-    expect(await page.locator('dt:has-text("Streak") + dd').textContent()).toMatch(/days? /);
+    expect(await page.locator('dt:has-text("Streak") + dd').textContent()).toMatch(/^\d+ days?\b/);
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export CSV' }).click();
     expect((await download).suggestedFilename()).toMatch(/^sursangat-practice-\d{4}-\d\d-\d\d\.csv$/);
@@ -290,6 +290,24 @@ describe('practice log and foot pedal', () => {
     await page.getByText('No sessions yet.').waitFor();
     expect(await page.evaluate(() => localStorage.getItem('sursangat:practice'))).toBe('[]');
     expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  it('logs a session saved while the app was hidden, once, on the next start', async () => {
+    const context = await browser.newContext(PHONE);
+    const start = Date.now() - 3600e3;
+    await context.addInitScript((t: number) => {
+      if (sessionStorage.getItem('seeded')) return;
+      sessionStorage.setItem('seeded', '1');
+      localStorage.setItem('sursangat:practice-pending', JSON.stringify({ start: t, seconds: 600, thekas: ['Rupak'], tempoMin: 80, tempoMax: 80 }));
+    }, start);
+    const page = await context.newPage();
+    await page.goto(appUrl() + '#practice');
+    await page.getByText('Rupak · 80').waitFor();
+    expect(await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))).toBeNull();
+    await page.reload();
+    await page.getByText('Rupak · 80').waitFor();
+    expect(await page.getByText('Rupak · 80').count()).toBe(1);
     await context.close();
   });
 
@@ -314,6 +332,24 @@ describe('practice log and foot pedal', () => {
     await page.getByRole('button', { name: 'Stop tanpura' }).waitFor({ timeout: 20_000 });
     await page.keyboard.press('PageDown');
     await page.getByRole('button', { name: 'Play tanpura' }).waitFor();
+    // With the tempo slider focused, the pedal still acts and the slider keeps its value.
+    const slider = page.locator('.tempo input[type="range"]').first();
+    await slider.focus();
+    const value = await slider.inputValue();
+    await page.keyboard.press('PageDown');
+    await page.getByRole('button', { name: 'Stop tanpura' }).waitFor({ timeout: 20_000 });
+    expect(await slider.inputValue()).toBe(value);
+    // Held down, the pedal acts once: the repeats are swallowed (so the page doesn't scroll), and
+    // they don't stop the tanpura again.
+    const swallowed = await slider.evaluate((el) =>
+      [0, 1, 2].map(() => !el.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', repeat: true, bubbles: true, cancelable: true }))),
+    );
+    expect(swallowed).toEqual([true, true, true]);
+    await page.waitForTimeout(300);
+    await page.getByRole('button', { name: 'Stop tanpura' }).waitFor();
+    await page.keyboard.press('PageDown');
+    await page.getByRole('button', { name: 'Play tanpura' }).waitFor();
+    await page.locator('body').click({ position: { x: 2, y: 2 } });
     // The left pedal defaults to play/pause everything.
     await page.keyboard.press('PageUp');
     await page.getByRole('button', { name: 'Pause all' }).waitFor({ timeout: 20_000 });

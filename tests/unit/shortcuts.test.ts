@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACTION_LABEL, PEDAL_ACTIONS, SHORTCUTS, applySettingsShortcut, shortcutFor } from '../../src/app/shortcuts';
+import { ACTION_LABEL, PEDAL_ACTIONS, SHORTCUTS, applySettingsShortcut, resolveKey, shortcutFor } from '../../src/app/shortcuts';
 import { DEFAULT_SETTINGS, sanitizeSettings } from '../../src/state/settings';
 import { TEMPO_MAX, TEMPO_MIN } from '../../src/music/tabla/tempo';
 import { TONIC_MAX_MIDI, TONIC_MIN_MIDI } from '../../src/music/tuning/pitch';
@@ -99,6 +99,23 @@ describe('foot pedal', () => {
   it('ignores a held pedal for transport actions, repeats tempo', () => {
     expect(shortcutFor({ key: 'PageUp', repeat: true }, pedal)).toBeNull();
     expect(shortcutFor({ key: 'PageDown', repeat: true }, pedal)).toBe('tempo-up-coarse');
+  });
+
+  it('swallows a held pedal without acting again, so the page does not scroll', () => {
+    expect(resolveKey({ key: 'PageUp', repeat: true }, pedal)).toEqual({ action: 'play-pause', run: false });
+    expect(resolveKey({ key: 'PageUp' }, pedal)).toEqual({ action: 'play-pause', run: true });
+    expect(resolveKey({ key: 'PageDown', repeat: true }, pedal)).toEqual({ action: 'tempo-up-coarse', run: true });
+    expect(resolveKey({ key: 'PageUp', repeat: true }, { ...pedal, on: false })).toBeNull();
+  });
+
+  it('works on a range input, whose arrows and typing guard stay as they were', () => {
+    const range = { targetTag: 'INPUT', targetType: 'range' };
+    expect(shortcutFor({ key: 'PageUp', ...range }, pedal)).toBe('play-pause');
+    expect(shortcutFor({ key: 'PageDown', ...range }, pedal)).toBe('tempo-up-coarse');
+    expect(shortcutFor({ key: 'ArrowLeft', ...range }, pedal)).toBeNull();
+    expect(shortcutFor({ key: 'PageUp', ...range }, { ...pedal, on: false })).toBeNull();
+    expect(shortcutFor({ key: ' ', ...range }, pedal)).toBeNull();
+    expect(shortcutFor({ key: 'PageUp', targetTag: 'INPUT', targetType: 'text' }, pedal)).toBeNull();
   });
 
   it('keeps the pedal choice in settings, falling back when invalid', () => {

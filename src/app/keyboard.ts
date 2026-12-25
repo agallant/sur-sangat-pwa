@@ -2,7 +2,7 @@ import { signal } from '@preact/signals';
 import { noteLabel } from '../music/tuning/pitch';
 import { settings, updateSettings } from '../state/store';
 import { engine, engineState } from './engine';
-import { applySettingsShortcut, shortcutFor, type ShortcutAction } from './shortcuts';
+import { applySettingsShortcut, resolveKey, type ShortcutAction } from './shortcuts';
 
 /** What the last shortcut did, for a screen-reader live region. */
 export const shortcutAnnouncement = signal('');
@@ -60,7 +60,7 @@ function run(action: ShortcutAction): void {
 function onKeyDown(e: KeyboardEvent): void {
   if (e.defaultPrevented || e.isComposing) return;
   const target = e.target instanceof HTMLElement ? e.target : null;
-  const action = shortcutFor({
+  const resolved = resolveKey({
     key: e.key,
     ctrlKey: e.ctrlKey,
     metaKey: e.metaKey,
@@ -69,13 +69,15 @@ function onKeyDown(e: KeyboardEvent): void {
     targetTag: target?.tagName,
     targetEditable: target?.isContentEditable ?? false,
     targetRole: target?.getAttribute('role') ?? null,
+    targetType: target instanceof HTMLInputElement ? target.type : null,
   }, settings.peek().pedal);
-  if (!action) return;
+  if (!resolved) return;
   // Esc always stops everything, wherever the focus is: it's the key to reach for when sound has to
   // stop now. The app's <details> are disclosure sections left open on purpose, not menus, and the
   // disclosure pattern gives Escape no meaning, so there is nothing for it to close first.
   e.preventDefault();
-  run(action);
+  // A held transport key is swallowed without acting again.
+  if (resolved.run) run(resolved.action);
 }
 
 /** Turns the shortcuts on; returns a function that turns them off. */

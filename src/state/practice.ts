@@ -24,6 +24,10 @@ export const MAX_ENTRIES = 1000;
 export const RESUME_GAP_MS = 2 * 60 * 1000;
 /** Sessions shorter than this aren't logged. */
 export const MIN_SESSION_S = 30;
+/** Most theka names kept for one session (well above what a session plays). */
+export const MAX_THEKAS = 100;
+/** Longest theka name kept. */
+const MAX_NAME = 80;
 
 /** What is playing at a moment, as the tracker needs it. */
 export interface PlayingState {
@@ -71,7 +75,8 @@ export class PracticeTracker {
         o.pausedAt = null;
       }
       if (state.tabla) {
-        if (!o.thekas.includes(state.tabla.theka)) o.thekas.push(state.tabla.theka);
+        const name = state.tabla.theka.slice(0, MAX_NAME);
+        if (o.thekas.length < MAX_THEKAS && !o.thekas.includes(name)) o.thekas.push(name);
         o.tempoMin = o.tempoMin === null ? state.tabla.tempo : Math.min(o.tempoMin, state.tabla.tempo);
         o.tempoMax = o.tempoMax === null ? state.tabla.tempo : Math.max(o.tempoMax, state.tabla.tempo);
       }
@@ -99,14 +104,31 @@ export class PracticeTracker {
     this.close();
   }
 
+  /** Forgets the current session without logging it (the log was cleared). */
+  discard(): void {
+    this.open = null;
+  }
+
+  /** The entry the session would log if it ended now, or null if it wouldn't be logged. */
+  snapshot(now: number): PracticeEntry | null {
+    const o = this.open;
+    if (!o) return null;
+    return entryOf(o, o.banked + (o.since === null ? 0 : now - o.since));
+  }
+
   private close(): void {
     const o = this.open;
     this.open = null;
     if (!o) return;
-    const seconds = Math.round(o.banked / 1000);
-    if (seconds < MIN_SESSION_S) return;
-    this.onEntry({ start: o.start, seconds, thekas: o.thekas, tempoMin: o.tempoMin, tempoMax: o.tempoMax });
+    const entry = entryOf(o, o.banked);
+    if (entry) this.onEntry(entry);
   }
+}
+
+function entryOf(o: OpenSession, playedMs: number): PracticeEntry | null {
+  // Compare before rounding: 29.5 s of playing is under the minimum.
+  if (playedMs < MIN_SESSION_S * 1000) return null;
+  return { start: o.start, seconds: Math.round(playedMs / 1000), thekas: [...o.thekas], tempoMin: o.tempoMin, tempoMax: o.tempoMax };
 }
 
 function num(v: unknown): number | null {
@@ -123,7 +145,7 @@ export function sanitizeLog(input: unknown): PracticeEntry[] {
     const start = num(o.start);
     const seconds = num(o.seconds);
     if (start === null || seconds === null || start <= 0 || seconds <= 0 || seconds > 24 * 3600) continue;
-    const thekas = Array.isArray(o.thekas) ? o.thekas.filter((t): t is string => typeof t === 'string').map((t) => t.slice(0, 80)).slice(0, 20) : [];
+    const thekas = Array.isArray(o.thekas) ? o.thekas.filter((t): t is string => typeof t === 'string').map((t) => t.slice(0, MAX_NAME)).slice(0, MAX_THEKAS) : [];
     const tMin = num(o.tempoMin);
     const tMax = num(o.tempoMax);
     out.push({ start, seconds: Math.round(seconds), thekas, tempoMin: tMin, tempoMax: tMax });

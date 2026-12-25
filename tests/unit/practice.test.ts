@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_ENTRIES,
+  MAX_THEKAS,
   PracticeTracker,
   RESUME_GAP_MS,
   addEntry,
@@ -66,9 +67,56 @@ describe('PracticeTracker', () => {
     t.flush(6 * MIN);
     expect(entries[0]).toMatchObject({ thekas: ['Teentaal', 'Ektaal'], tempoMin: 40, tempoMax: 200 });
   });
+
+  it('checks the minimum before rounding', () => {
+    const { t, entries } = tracker();
+    t.update(on(), 0);
+    t.flush(29.5 * S); // would round to 30
+    t.update(on(), 10 * MIN);
+    t.flush(10 * MIN + 30 * S);
+    expect(entries.map((e) => e.seconds)).toEqual([30]);
+  });
+
+  it('forgets the current session when discarded', () => {
+    const { t, entries } = tracker();
+    t.update(on(), 0);
+    t.update(off, 5 * MIN);
+    t.discard();
+    t.expire(10 * MIN);
+    t.flush(10 * MIN);
+    expect(entries).toEqual([]);
+    expect(t.elapsed(10 * MIN)).toBe(0);
+  });
+
+  it('snapshots the session as it would be logged, without ending it', () => {
+    const { t, entries } = tracker();
+    t.update(on('Teentaal'), 0);
+    expect(t.snapshot(20 * S)).toBeNull(); // too short to log
+    expect(t.snapshot(2 * MIN)).toMatchObject({ start: 0, seconds: 120, thekas: ['Teentaal'] });
+    t.update(off, 3 * MIN);
+    expect(t.snapshot(4 * MIN)).toMatchObject({ seconds: 180 }); // the pause doesn't count
+    expect(entries).toEqual([]);
+    t.update(on(), 4 * MIN); // still within the resume window: the same session
+    t.flush(5 * MIN);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ start: 0, seconds: 240 });
+  });
 });
 
 describe('practice log', () => {
+  it('keeps every theka a session can record through a reload', () => {
+    const T0 = Date.UTC(2026, 0, 5, 9);
+    const { t, entries } = tracker();
+    for (let i = 0; i < 30; i++) t.update(on(`Theka ${i}`), T0 + i * S);
+    t.flush(T0 + 10 * MIN);
+    expect(entries[0]!.thekas).toHaveLength(30);
+    expect(sanitizeLog(JSON.parse(JSON.stringify(entries)))[0]!.thekas).toEqual(entries[0]!.thekas);
+    const many = tracker();
+    for (let i = 0; i < MAX_THEKAS + 5; i++) many.t.update(on(`Theka ${i}`), T0 + i * S);
+    many.t.flush(T0 + 10 * MIN);
+    expect(many.entries[0]!.thekas).toHaveLength(MAX_THEKAS);
+  });
+
   const day = (y: number, m: number, d: number, h = 10) => new Date(y, m - 1, d, h).getTime();
 
   it('keeps valid entries only, sorted, newest MAX_ENTRIES', () => {
