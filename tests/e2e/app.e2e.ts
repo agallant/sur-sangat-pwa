@@ -228,11 +228,12 @@ describe('practice tools', () => {
     await page.keyboard.up('Enter');
     await expect.poll(async () => Number((await hint.textContent())!.replace(/\D/g, ''))).toBeGreaterThan(100);
     expect(Number((await hint.textContent())!.replace(/\D/g, ''))).toBeLessThan(140);
-    // A click with no press behind it (assistive input) counts as a tap.
-    await page.waitForTimeout(500);
-    const before = await hint.textContent();
+    // A click with no press behind it (assistive input) counts as a tap. After a pause longer than
+    // the tap reset, that tap starts a new sequence, so the hint changes whatever the timing.
+    await page.waitForTimeout(2700);
+    expect(await hint.textContent()).toMatch(/^Tapped/);
     await tap.evaluate((b: HTMLElement) => b.click());
-    await expect.poll(() => hint.textContent()).not.toBe(before);
+    await expect.poll(() => hint.textContent()).toBe('Keep tapping on the beat');
     expect(errors).toEqual([]);
     await page.context().close();
   });
