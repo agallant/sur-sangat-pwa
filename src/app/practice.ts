@@ -32,11 +32,22 @@ export const goalReached = computed(() => {
 /** The theka and tempo the tabla was last heard playing, or null before its first beat. */
 const heard = signal<{ theka: string; tempo: number } | null>(null);
 
+/** The hidden-app copies; an earlier version stored a single entry rather than a list. */
+function readPending(): PracticeEntry[] {
+  const raw = storage.read(PENDING_KEY);
+  return sanitizeLog(Array.isArray(raw) ? raw : [raw]);
+}
+
+/** Puts a session's copy among the hidden-app copies, replacing an older copy of it. */
+function keepCopy(entry: PracticeEntry): void {
+  storage.write(PENDING_KEY, [...readPending().filter((e) => e.start !== entry.start), entry]);
+}
+
 function loadLog(): { log: PracticeEntry[]; saved: boolean } {
   const log = sanitizeLog(storage.read(PRACTICE_KEY));
   // Sessions the browser was closed on while hidden, saved when the app was hidden.
   const logged = new Set(log.map((e) => e.start));
-  const pending = sanitizeLog(storage.read(PENDING_KEY)).filter((e) => !logged.has(e.start));
+  const pending = readPending().filter((e) => !logged.has(e.start));
   if (pending.length === 0) {
     storage.remove(PENDING_KEY); // none, or already in the log
     return { log, saved: true };
@@ -62,8 +73,9 @@ function dropPending(): void {
 }
 
 const tracker = new PracticeTracker((entry) => {
-  save(addEntry(practiceLog.peek(), entry));
-  dropPending();
+  // If the log can't be saved, the finished session waits among the copies for the next save.
+  if (save(addEntry(practiceLog.peek(), entry))) dropPending();
+  else keepCopy(entry);
 });
 
 function playingState(): PlayingState {
@@ -122,7 +134,7 @@ function checkpoint(now: number): void {
   const saved = practiceSaved.peek() || save(practiceLog.peek());
   const entry = tracker.snapshot(now);
   // While the log can't be saved, keep the copies of other sessions; replace this session's own.
-  const kept = saved ? [] : sanitizeLog(storage.read(PENDING_KEY)).filter((e) => e.start !== entry?.start);
+  const kept = saved ? [] : readPending().filter((e) => e.start !== entry?.start);
   const copies = entry ? [...kept, entry] : kept;
   if (copies.length > 0) storage.write(PENDING_KEY, copies);
   else storage.remove(PENDING_KEY);

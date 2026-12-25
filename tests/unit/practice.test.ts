@@ -125,6 +125,17 @@ describe('practice log', () => {
     expect(sanitizeLog(JSON.parse(JSON.stringify(entries)))).toEqual(entries);
   });
 
+  it('splits a session past the limit before taking a snapshot of it', () => {
+    const T0 = Date.UTC(2026, 0, 5, 9);
+    const DAY = 24 * 3600 * S;
+    const { t, entries } = tracker();
+    t.update(on('Teentaal'), T0);
+    const snap = t.snapshot(T0 + 32 * DAY);
+    expect(entries.map((e) => e.seconds)).toEqual([MAX_SESSION_S]);
+    expect(snap).toMatchObject({ start: T0 + MAX_SESSION_S * S, seconds: 24 * 3600 });
+    expect(sanitizeLog([snap])).toEqual([snap]);
+  });
+
   it('starts the new part with the theka and tempo playing at the split, or none', () => {
     const T0 = Date.UTC(2026, 0, 5, 9);
     const DAY = 24 * 3600 * S;

@@ -299,7 +299,8 @@ describe('practice log and foot pedal', () => {
     await context.addInitScript((t: number) => {
       if (sessionStorage.getItem('seeded')) return;
       sessionStorage.setItem('seeded', '1');
-      localStorage.setItem('sursangat:practice-pending', JSON.stringify([{ start: t, seconds: 600, thekas: ['Rupak'], tempoMin: 80, tempoMax: 80 }]));
+      // The single-entry form an earlier version wrote.
+      localStorage.setItem('sursangat:practice-pending', JSON.stringify({ start: t, seconds: 600, thekas: ['Rupak'], tempoMin: 80, tempoMax: 80 }));
     }, start);
     const page = await context.newPage();
     await page.goto(appUrl() + '#practice');
@@ -329,7 +330,7 @@ describe('practice log and foot pedal', () => {
     await context.close();
   });
 
-  it('still saves a hidden-app copy when the log cannot be saved and no copy exists', async () => {
+  it('keeps a copy of every session, and refreshes the open one, while the log cannot be saved', async () => {
     const context = await browser.newContext(PHONE);
     await context.addInitScript(() => {
       const setItem = Storage.prototype.setItem;
@@ -354,20 +355,26 @@ describe('practice log and foot pedal', () => {
     await page.clock.runFor(40_000);
     await page.getByRole('button', { name: 'Stop tanpura' }).click();
     await page.clock.runFor(130_000);
-    expect(await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))).toBeNull();
+    const copies = async () => JSON.parse((await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))) ?? '[]') as { start: number; seconds: number }[];
+    // The finished session couldn't be logged, so it waits among the copies.
+    // (The app's once-a-second refresh was set before the fake clock, so it runs on real time.)
+    await expect.poll(async () => (await copies()).length, { timeout: 5_000 }).toBe(1);
+    const [ended] = await copies();
+    expect(ended!.seconds).toBeGreaterThanOrEqual(40);
     // A second session of 40 s, then the app is hidden: its copy is still written.
     await page.getByRole('button', { name: 'Play tanpura' }).click();
     await page.getByRole('button', { name: 'Stop tanpura' }).waitFor({ timeout: 20_000 });
     await page.clock.runFor(40_000);
     await page.evaluate(() => (window as unknown as { hide: () => void }).hide());
-    const copies = async () => JSON.parse((await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))) ?? '[]') as { seconds: number }[];
-    const first = await copies();
+    const open = async () => (await copies()).filter((c) => c.start !== ended!.start);
+    expect(await copies()).toContainEqual(ended); // the other session's copy is kept
+    const first = await open();
     expect(first).toHaveLength(1);
     expect(first[0]!.seconds).toBeGreaterThanOrEqual(40);
     // Still hidden and playing: the session's own copy is refreshed, not kept at the first snapshot.
-    // (The app's once-a-second refresh was set before the fake clock, so it runs on real time.)
     await page.clock.runFor(20_000);
-    await expect.poll(async () => (await copies()).map((c) => c.seconds >= first[0]!.seconds + 15), { timeout: 5_000 }).toEqual([true]);
+    await expect.poll(async () => (await open()).map((c) => c.seconds >= first[0]!.seconds + 15), { timeout: 5_000 }).toEqual([true]);
+    expect(await copies()).toContainEqual(ended);
     await context.close();
   });
 

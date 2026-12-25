@@ -131,6 +131,7 @@ export class PracticeTracker {
 
   /** The entry the session would log if it ended now, or null if it wouldn't be logged. */
   snapshot(now: number): PracticeEntry | null {
+    this.expire(now); // a session past the longest the log keeps is split first, so this is valid
     const o = this.open;
     if (!o) return null;
     return entryOf(o, o.banked + (o.since === null ? 0 : now - o.since));
