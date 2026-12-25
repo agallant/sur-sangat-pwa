@@ -5,7 +5,8 @@ import type { Instrument } from '../../audio/types';
 import { BAYAN_STROKES, DAYAN_STROKES } from '../../music/tabla/bols';
 import { DEFAULT_TABLA, bayanBendCents, type TablaConfig } from '../../music/tabla/config';
 import type { ParsedTheka } from '../../music/tabla/notation';
-import { TaalSequencer, type BeatEvent, type StrokeEvent } from '../../music/tabla/sequencer';
+import { TaalSequencer, type BeatEvent, type StrokeEvent, type TempoRamp } from '../../music/tabla/sequencer';
+import type { RampSettings } from '../../music/tabla/tempo';
 import { rng } from '../tanpura/synth';
 import { isRinging, type StrokeKind, type StrokeRenderParams } from './strokes';
 
@@ -19,6 +20,12 @@ export const GE_BEND_SPREAD: readonly number[] = [1, 0.8, 1.2];
 const RERENDER_DELAY_MS = 250;
 const MAX_CACHED_BUFFERS = 64;
 const BEAT_LOG = 64;
+
+/** What the tabla is heard playing: the theka and the tempo. */
+export interface HeardBeat {
+  theka: ParsedTheka;
+  tempo: number;
+}
 /** How quickly a new stroke damps the same drum: closed strokes stop it almost at once. */
 const DAMP_OPEN = 0.035;
 const DAMP_CLOSED = 0.008;
@@ -38,6 +45,18 @@ export function toneCutoffHz(level: number): number {
 }
 
 type Drum = 'dayan' | 'bayan';
+
+/** Level of the count-in strokes: the first a little stronger, like a spoken "one". */
+const COUNT_IN_FIRST = 0.75;
+const COUNT_IN_REST = 0.55;
+
+function rampOf(r: RampSettings): TempoRamp | null {
+  return r.on ? { step: r.step, everyCycles: r.every, target: r.target } : null;
+}
+
+function sameRamp(a: RampSettings, b: RampSettings): boolean {
+  return a.on === b.on && a.step === b.step && a.every === b.every && a.target === b.target;
+}
 
 interface Voice {
   source: AudioBufferSourceNode;
@@ -86,6 +105,18 @@ export class TablaInstrument implements Instrument {
   private readonly random = rng(0x7ab1a);
   private readonly beats: BeatEvent[] = [];
   private isPlaying = false;
+  private readonly tempoListeners = new Set<(tempo: number) => void>();
+  /** Last tempo the sequencer was seen to reach, so each change is announced once. */
+  private scheduledTempo = 0;
+  /** A tempo this instrument announced, expected back once through `setConfig` (and ignored). */
+  private echoTempo: number | null = null;
+  private readonly tempoTimers = new Set<ReturnType<typeof setTimeout>>();
+  private readonly heardListeners = new Set<(heard: HeardBeat) => void>();
+  /** Theka and tempo of the last beat queued for `onHeard`, so each change is reported once. */
+  private scheduledHeard: HeardBeat | null = null;
+  /** Reports waiting for their beat to sound, with the beat's audio time. */
+  private readonly heardTimers = new Map<ReturnType<typeof setTimeout>, { time: number; heard: HeardBeat }>();
+  private countInEnd = 0;
   private readonly task: ScheduleTask = (until, now) => this.schedule(until, now);
 
   constructor(
@@ -103,6 +134,47 @@ export class TablaInstrument implements Instrument {
 
   get tempo(): number {
     return this.sequencer?.currentTempo ?? this.config.tempo;
+  }
+
+  /** Audio time the count-in ends (sam), or 0 when there is none. */
+  get countInUntil(): number {
+    return this.countInEnd;
+  }
+
+  /**
+   * Calls `listener` when the tempo changes by itself (a ramp step), at the moment that sam is
+   * heard, so the tempo shown follows the sound.
+   */
+  onTempoChange(listener: (tempo: number) => void): () => void {
+    this.tempoListeners.add(listener);
+    return () => this.tempoListeners.delete(listener);
+  }
+
+  /**
+   * The player chose this tempo. Applied even when the settings already hold it: a ramp step can
+   * be scheduled (in the lookahead) but not yet heard, so the tempo shown isn't the one queued.
+   */
+  chooseTempo(tempo: number): void {
+    if (this.ctx) this.applyTempo(tempo);
+  }
+
+  /**
+   * Calls `listener` with the theka and tempo the tabla plays, when they are first heard after a
+   * start and whenever either changes, at the moment that beat sounds. A change queued and then
+   * cancelled by a stop is never reported.
+   */
+  onHeard(listener: (heard: HeardBeat) => void): () => void {
+    this.heardListeners.add(listener);
+    return () => this.heardListeners.delete(listener);
+  }
+
+  /** Sets the tempo from now on, dropping ramp steps queued but not yet announced. */
+  private applyTempo(tempo: number): void {
+    // A step announced after this would overwrite the player's tempo in the settings.
+    for (const t of this.tempoTimers) clearTimeout(t);
+    this.tempoTimers.clear();
+    this.sequencer?.setTempo(tempo, (this.ctx as AudioContext).currentTime);
+    this.scheduledTempo = this.sequencer?.currentTempo ?? 0;
   }
 
   async attach(ctx: BaseAudioContext, output: AudioNode): Promise<void> {
@@ -138,14 +210,30 @@ export class TablaInstrument implements Instrument {
     if (!this.ctx) return;
     if (prev.bayanGlide !== config.bayanGlide) this.scheduleRerender();
     this.applyMix();
-    this.sequencer?.setTempo(config.tempo, (this.ctx as AudioContext).currentTime);
+    if (config.tempo !== prev.tempo) {
+      if (config.tempo === this.echoTempo) {
+        // Our own ramp step coming back from the settings: the sequencer is already there, or
+        // past it if the lookahead ran ahead.
+        this.echoTempo = null;
+      } else {
+        this.applyTempo(config.tempo);
+      }
+    }
+    if (!sameRamp(prev.ramp, config.ramp)) this.sequencer?.setRamp(rampOf(config.ramp));
   }
 
   start(when: number): void {
     if (!this.ctx || !this.clock || !this.theka || this.isPlaying) return;
     this.isPlaying = true;
     this.beats.length = 0;
-    this.sequencer = new TaalSequencer(this.theka, this.config.tempo, when);
+    const spm = 60 / this.config.tempo;
+    const count = this.config.countIn;
+    for (let i = 0; i < count; i++) this.strike('dayan', 'te', when + i * spm, i === 0 ? COUNT_IN_FIRST : COUNT_IN_REST, 0);
+    this.countInEnd = count > 0 ? when + count * spm : 0;
+    this.sequencer = new TaalSequencer(this.theka, this.config.tempo, when + count * spm);
+    this.sequencer.setRamp(rampOf(this.config.ramp));
+    this.scheduledTempo = this.config.tempo;
+    this.scheduledHeard = null;
     this.clock.add(this.task);
   }
 
@@ -154,6 +242,16 @@ export class TablaInstrument implements Instrument {
     this.isPlaying = false;
     this.clock?.remove(this.task);
     this.sequencer = null;
+    this.countInEnd = 0;
+    for (const t of this.tempoTimers) clearTimeout(t);
+    this.tempoTimers.clear();
+    for (const [t, pending] of this.heardTimers) {
+      clearTimeout(t);
+      // A beat that sounded before the stop was heard, even if its timer hasn't run yet.
+      if (pending.time < when) for (const l of this.heardListeners) l(pending.heard);
+    }
+    this.heardTimers.clear();
+    this.scheduledHeard = null;
     // Drop beats scheduled after the stop, so the display doesn't run on.
     while (this.beats.length > 0 && this.beats[this.beats.length - 1]!.time >= when) this.beats.pop();
     for (const drum of ['dayan', 'bayan'] as const) {
@@ -189,8 +287,33 @@ export class TablaInstrument implements Instrument {
     for (const b of beats) {
       this.beats.push(b);
       if (this.beats.length > BEAT_LOG) this.beats.shift();
+      if (b.tempo !== this.scheduledTempo) {
+        this.scheduledTempo = b.tempo;
+        this.announceTempo(b.tempo, b.time - now);
+      }
+      const h = this.scheduledHeard;
+      if (!h || h.theka !== b.theka || h.tempo !== b.tempo) {
+        const heard = { theka: b.theka, tempo: b.tempo };
+        this.scheduledHeard = heard;
+        const timer = setTimeout(() => {
+          this.heardTimers.delete(timer);
+          for (const l of this.heardListeners) l(heard);
+        }, Math.max(0, (b.time - now) * 1000));
+        this.heardTimers.set(timer, { time: b.time, heard });
+      }
     }
     for (const s of strokes) this.play(s, now);
+  }
+
+  private announceTempo(tempo: number, delay: number): void {
+    const timer = setTimeout(() => {
+      this.tempoTimers.delete(timer);
+      // Listeners update the settings, which come straight back through `setConfig`.
+      this.echoTempo = tempo;
+      for (const l of this.tempoListeners) l(tempo);
+      this.echoTempo = null;
+    }, Math.max(0, delay * 1000));
+    this.tempoTimers.add(timer);
   }
 
   private play(ev: StrokeEvent, now: number): void {

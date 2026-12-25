@@ -377,6 +377,108 @@ h3 {
   background: #33231a;
 }
 
+.banner--good {
+  border-color: var(--ok);
+  background: #1f2a1c;
+}
+
+/* ---------- Practice ---------- */
+
+.practice-link__clock {
+  font-variant-numeric: tabular-nums;
+  color: var(--gold);
+  font-weight: 700;
+}
+
+.timer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 4px 0 8px;
+}
+
+.timer__clock {
+  font-size: clamp(2.4rem, 9vw, 3.4rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--gold);
+}
+
+.timer__label {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.week {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  block-size: 160px;
+}
+
+.week__day {
+  display: grid;
+  grid-template-rows: 1fr auto auto;
+  align-items: end;
+  justify-items: center;
+  min-width: 0;
+  gap: 2px;
+}
+
+.week__bar {
+  inline-size: 70%;
+  min-block-size: 2px;
+  border-radius: 6px 6px 2px 2px;
+  background: var(--gold-deep);
+}
+
+.week__label {
+  font-size: 0.8rem;
+  color: var(--text);
+}
+
+.week__value {
+  font-size: 0.72rem;
+  color: var(--muted);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.sessions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sessions__item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.sessions__when {
+  font-weight: 600;
+}
+
+.sessions__len {
+  font-variant-numeric: tabular-nums;
+  color: var(--gold);
+}
+
+.sessions__what {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Slider ---------- */
 
 .slider {
@@ -1040,6 +1142,25 @@ code {
   color: var(--muted);
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
+}
+
+.tempo__tap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.tempo__tap-btn {
+  /* A big target: it is tapped in rhythm, often without looking. */
+  min-width: 132px;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tempo__tap .note {
+  margin: 0;
 }
 
 .chips {

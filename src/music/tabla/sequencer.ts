@@ -7,6 +7,10 @@
  * plays. A tempo change moves the anchor to the current position and carries on from there: the
  * beat never jumps or restarts. A theka change waits for the next matra and starts the new theka
  * from its sam.
+ *
+ * A tempo ramp (riyaz practice: "+5 every 4 cycles up to 240") is applied here too, at sam
+ * exactly, by moving the anchor to the sam's beat position, so the step lands on the beat with
+ * the same precision as every stroke.
  */
 
 import { resolveStrokes, type BayanStroke, type DayanStroke } from './bols';
@@ -42,6 +46,15 @@ export interface BeatEvent {
   theka: ParsedTheka;
   /** Bols of the matra, for display (rests as "S"). */
   bols: string[];
+  /** Tempo this matra starts at (a ramp changes it at sam). */
+  tempo: number;
+}
+
+/** Gradual tempo change: `step` matras/min every `everyCycles` cycles until `target`. */
+export interface TempoRamp {
+  step: number;
+  everyCycles: number;
+  target: number;
 }
 
 export interface SequencerOutput {
@@ -77,6 +90,11 @@ export class TaalSequencer {
   /** The most recent matra start handed out, and its global beat index. */
   private lastBeat: BeatEvent | null = null;
   private lastBeatIndex = 0;
+  private ramp: TempoRamp | null = null;
+  /** Cycles completed since the ramp was set or last stepped. */
+  private rampCycles = 0;
+  /** A new cycle's sam is next and the ramp hasn't seen it yet. */
+  private samDue = false;
 
   constructor(theka: ParsedTheka, tempo: number, startTime: number) {
     this.theka = theka;
@@ -119,6 +137,31 @@ export class TaalSequencer {
     }
   }
 
+  /** Starts, changes or stops (null) a gradual tempo change. Counting starts afresh. */
+  setRamp(ramp: TempoRamp | null): void {
+    this.ramp = ramp && ramp.step > 0 && ramp.everyCycles >= 1 ? { ...ramp, target: clampTempo(ramp.target) } : null;
+    this.rampCycles = 0;
+  }
+
+  /** True while a ramp is set and its target isn't reached. */
+  get ramping(): boolean {
+    return this.ramp !== null && this.ramp.target !== this.tempo;
+  }
+
+  /** At a sam: counts the cycle and steps the tempo when the ramp is due, from this beat on. */
+  private rampAtSam(): void {
+    const r = this.ramp;
+    if (!r) return;
+    this.rampCycles += 1;
+    if (this.rampCycles < r.everyCycles || r.target === this.tempo) return;
+    this.rampCycles = 0;
+    const next = r.target > this.tempo ? Math.min(r.target, this.tempo + r.step) : Math.max(r.target, this.tempo - r.step);
+    const time = this.timeOf(this.beat);
+    this.anchorTime = time;
+    this.anchorBeat = this.beat;
+    this.tempo = next;
+  }
+
   /** Switches theka at the next matra that hasn't been scheduled, starting from its sam. */
   setTheka(theka: ParsedTheka): void {
     // Back to the theka that is playing: forget any switch still waiting for its matra.
@@ -139,6 +182,7 @@ export class TaalSequencer {
     this.cycle = 0;
     this.lastTime = time;
     this.lastBeat = null;
+    this.samDue = false;
   }
 
   /** Everything due before `until`, in order. */
@@ -150,8 +194,17 @@ export class TaalSequencer {
         this.theka = this.pending;
         this.pending = null;
         // Matra 0 here means the cycle just wrapped, which already counted this new cycle.
-        if (this.matra !== 0) this.cycle += 1;
+        if (this.matra !== 0) {
+          this.cycle += 1;
+          this.samDue = true;
+        }
         this.matra = 0;
+      }
+      if (this.samDue) {
+        // Only once the sam is due before `until`, so a later call doesn't step twice.
+        if (this.timeOf(this.beat) >= until) break;
+        this.samDue = false;
+        this.rampAtSam();
       }
       const m = this.theka.matras[this.matra]!;
       const n = m.bols.length;
@@ -169,6 +222,7 @@ export class TaalSequencer {
           duration: 60 / this.tempo,
           bols: m.bols.map((b) => b.bol ?? 'S'),
           theka: this.theka,
+          tempo: this.tempo,
         };
         beats.push(beat);
         this.lastBeat = beat;
@@ -199,6 +253,7 @@ export class TaalSequencer {
         if (this.matra >= this.theka.matras.length) {
           this.matra = 0;
           this.cycle += 1;
+          this.samDue = true;
         }
       }
     }

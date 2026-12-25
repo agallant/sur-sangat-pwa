@@ -163,19 +163,23 @@ describe('stroke detail', () => {
   });
 
   it('plays each stroke through a low-pass set by its level', async () => {
-    // Teentaal at 120 with no variation: sam is accented, the khali's Ta is not.
-    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 });
+    // Teentaal at 120 with no variation: sam is accented, the khali's Ta is not. At 48 kHz the
+    // cutoffs aren't capped by the sample rate, so different levels must give different cutoffs.
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 }, undefined, undefined, 48_000);
     inst.start(0);
     run(4.6);
     const levels = new Set<number>();
+    const cutoffs = new Set<number>();
     for (const src of ctx.sources) {
       const tone = src.connections[0] as FakeBiquad;
       const level = voiceGain(src).gain.events[0]!.value;
       levels.add(Number(level.toFixed(3)));
       expect(tone.type).toBe('lowpass');
       expect(tone.frequency.value).toBeCloseTo(Math.min(toneCutoffHz(level), ctx.sampleRate * 0.45), 6);
+      cutoffs.add(Math.round(tone.frequency.value));
     }
     expect(levels.size).toBeGreaterThan(1); // more than one level was checked
+    expect(cutoffs.size).toBeGreaterThan(1); // and each got its own cutoff
   });
 
   it('plays the same exact sample every time when natural variation is off', async () => {
@@ -188,8 +192,8 @@ describe('stroke detail', () => {
   });
 });
 
-async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')!.parsed, renderer: StrokeRenderer = inlineStrokeRenderer()) {
-  const ctx = new FakeAudioContext({ sampleRate: SR });
+async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')!.parsed, renderer: StrokeRenderer = inlineStrokeRenderer(), sampleRate = SR) {
+  const ctx = new FakeAudioContext({ sampleRate });
   ctx.state = 'running';
   const ticker = new ManualTicker();
   const inst = new TablaInstrument(renderer, (c) => new LookaheadClock(() => c.currentTime, ticker, { lookahead: 0.2 }));
@@ -299,6 +303,184 @@ describe('TablaInstrument', () => {
     expect(dayan[0]!.playbackRate.events.some((e) => e.type === 'target')).toBe(true);
     for (const s of dayan) expect(s.playbackRate.value).toBeCloseTo(2 ** (2 / 12), 9);
     expect(dayan.length).toBeGreaterThan(1);
+  });
+
+  it('counts in with light dayan strokes, then starts the theka at sam', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0, countIn: 4 }, four);
+    inst.start(1);
+    run(3.6);
+    const starts = ctx.sources.map((s) => s.startedAt!).sort((a, b) => a - b);
+    // Four count-in strokes half a second apart, then Dha (both drums) at sam, 1 + 4 × 0.5 = 3 s.
+    expect(starts.slice(0, 4)).toEqual([1, 1.5, 2, 2.5]);
+    expect(starts.filter((t) => Math.abs(t - 3) < 1e-9)).toHaveLength(2);
+    expect(inst.countInUntil).toBe(3);
+    expect(inst.recentBeats()[0]!.time).toBe(3);
+  });
+
+  it('cancels a count-in still to come when stopped', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0, countIn: 8 });
+    inst.start(0.5);
+    run(1);
+    inst.stop(ctx.currentTime);
+    const later = ctx.sources.filter((s) => s.startedAt! > ctx.currentTime);
+    expect(later.length).toBeGreaterThan(0);
+    for (const s of later) expect(s.stoppedAt).not.toBeNull();
+    expect(inst.countInUntil).toBe(0);
+  });
+
+  it('ramps the tempo at sam and tells listeners as each step is heard', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0, ramp: { on: true, step: 30, every: 1, target: 120 } }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: [number, number][] = [];
+      inst.onTempoChange((t) => heard.push([t, ctx.currentTime]));
+      inst.start(0);
+      for (let i = 0; i < 400; i++) {
+        run(0.025);
+        await vi.advanceTimersByTimeAsync(25);
+      }
+      expect(heard.map((h) => h[0])).toEqual([90, 120]);
+      // Announced when the sam sounds (cycle 1 at 4 s, cycle 2 at 4 + 8/3 s), not before.
+      expect(heard[0]![1]).toBeGreaterThanOrEqual(4 - 0.03);
+      expect(heard[0]![1]).toBeLessThan(4.1);
+      expect(inst.tempo).toBe(120);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports the theka and tempo it plays when they are heard, and not a switch cut off by stop', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const other = parseTheka('Na | Tin | Tin | Na', ['X', '2', '0', '3']);
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0 }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: { theka: unknown; tempo: number; at: number }[] = [];
+      inst.onHeard((h) => heard.push({ ...h, at: ctx.currentTime }));
+      inst.start(0);
+      const step = async (seconds: number) => {
+        for (let t = 0; t < seconds; t += 0.025) {
+          run(0.025);
+          await vi.advanceTimersByTimeAsync(25);
+        }
+      };
+      await step(2);
+      expect(heard).toEqual([{ theka: four, tempo: 60, at: expect.any(Number) }]);
+      inst.setTheka(other);
+      await step(3);
+      expect(heard.map((h) => h.theka)).toEqual([four, other]);
+      // Reported when its first matra sounds, not when it was chosen or queued.
+      const first = inst.recentBeats().find((b) => b.theka === other)!;
+      expect(heard[1]!.at).toBeGreaterThanOrEqual(first.time - 0.03);
+      expect(heard[1]!.at).toBeLessThan(first.time + 0.1);
+
+      // A switch the lookahead has queued, but a stop cuts off before it sounds, is never reported.
+      inst.setTheka(four);
+      const queued = () => inst.recentBeats().some((b) => b.theka === four && b.time > ctx.currentTime);
+      for (let i = 0; i < 80 && !queued(); i++) await step(0.025);
+      expect(queued()).toBe(true); // in the lookahead, not yet heard
+      inst.stop(ctx.currentTime);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(heard.map((h) => h.theka)).toEqual([four, other]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports at the stop a beat that sounded but whose report had not run yet', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0 }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: unknown[] = [];
+      inst.onHeard((h) => heard.push(h.theka));
+      inst.start(0);
+      run(1); // the first beat has sounded; the timers (a busy main thread) haven't run
+      expect(heard).toEqual([]);
+      inst.stop(ctx.currentTime);
+      expect(heard).toEqual([four]);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(heard).toEqual([four]); // once
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a queued ramp step when the player changes the tempo before it is heard', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const ramp = { on: true, step: 20, every: 1, target: 120 };
+    const { inst, run } = await setup({ tempo: 60, variation: 0, ramp }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: number[] = [];
+      inst.onTempoChange((t) => heard.push(t));
+      inst.start(0);
+      // Just before sam at 4 s: the lookahead has queued sam at 80, not yet announced.
+      run(3.9);
+      expect(inst.tempo).toBe(80);
+      // The player turns the ramp off and picks 70.
+      inst.setConfig({ ...DEFAULT_TABLA, tempo: 70, variation: 0, ramp: { ...ramp, on: false } });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(heard).toEqual([]); // the step to 80 never reaches the settings
+      expect(inst.tempo).toBe(70);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('applies a tempo the player chooses even when the settings already show it', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const ramp = { on: true, step: 20, every: 1, target: 120 };
+    const { inst, run } = await setup({ tempo: 60, variation: 0, ramp }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: number[] = [];
+      inst.onTempoChange((t) => heard.push(t));
+      inst.start(0);
+      run(3.9);
+      expect(inst.tempo).toBe(80); // queued, while 60 is still shown
+      // The player picks 60, which the settings already hold: setConfig alone would see no change.
+      inst.chooseTempo(60);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(heard).toEqual([]);
+      expect(inst.tempo).toBe(60);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores its own ramp step coming back through the settings, even late', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const ramp = { on: true, step: 30, every: 1, target: 150 };
+    const { inst, run } = await setup({ tempo: 60, variation: 0, ramp }, four);
+    vi.useFakeTimers();
+    try {
+      let config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ramp };
+      const after: number[] = [];
+      inst.onTempoChange((tempo) => {
+        config = { ...config, tempo };
+        inst.setConfig(config);
+        after.push(inst.tempo);
+      });
+      inst.start(0);
+      // Run the audio far ahead of the timers (a hidden page's long lookahead): the sequencer
+      // reaches 150 before the step to 90 is announced. The echo of 90 must not pull it back.
+      run(9);
+      expect(inst.tempo).toBe(150);
+      await vi.advanceTimersByTimeAsync(20_000);
+      // Each step (90, 120, 150) came back through the settings after the sequencer reached
+      // 150, and none of them pulled it back.
+      expect(after).toEqual([150, 150, 150]);
+      expect(inst.tempo).toBe(150);
+      expect(config.tempo).toBe(150);
+      // A tempo the player picks afterwards still applies.
+      inst.setConfig({ ...config, tempo: 90 });
+      expect(inst.tempo).toBe(90);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('re-renders only the Ge when the bayan glide changes, and asks for the right bend', async () => {

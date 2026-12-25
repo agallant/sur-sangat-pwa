@@ -2,16 +2,18 @@ import { useSignal } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { StudioScreen } from '../screens/StudioScreen';
+import { PracticeScreen } from '../screens/PracticeScreen';
 import { ThekasScreen } from '../screens/ThekasScreen';
 import { settings } from '../state/store';
 import { installShortcuts, shortcutAnnouncement } from './keyboard';
+import './practice';
 import './wake';
 
-type Screen = 'studio' | 'settings' | 'thekas';
+type Screen = 'studio' | 'settings' | 'thekas' | 'practice';
 
 function screenFromHash(): Screen {
   const h = window.location.hash;
-  return h === '#settings' ? 'settings' : h === '#thekas' ? 'thekas' : 'studio';
+  return h === '#settings' ? 'settings' : h === '#thekas' ? 'thekas' : h === '#practice' ? 'practice' : 'studio';
 }
 
 /**
@@ -36,7 +38,16 @@ export function App() {
     root.dataset.motion = motion;
   }, [layout, motion]);
 
-  const view = screen.value === 'settings' ? <SettingsScreen /> : screen.value === 'thekas' ? <ThekasScreen /> : <StudioScreen />;
+  const view =
+    screen.value === 'settings' ? (
+      <SettingsScreen />
+    ) : screen.value === 'thekas' ? (
+      <ThekasScreen />
+    ) : screen.value === 'practice' ? (
+      <PracticeScreen />
+    ) : (
+      <StudioScreen />
+    );
   return (
     <>
       {view}
