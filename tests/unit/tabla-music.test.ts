@@ -6,12 +6,15 @@ import { NotationError, formatTheka, parseMatra, parseTheka } from '../../src/mu
 import { TaalSequencer, type StrokeEvent } from '../../src/music/tabla/sequencer';
 import {
   DEFAULT_LAYA_THRESHOLDS,
+  DEFAULT_RAMP,
   TEMPO_MAX,
   TEMPO_MIN,
   clampTempo,
   layaFor,
   layaRange,
   sanitizeLayaThresholds,
+  sanitizeRamp,
+  tapTempo,
 } from '../../src/music/tabla/tempo';
 import { ratioToCents, tonicHz, type Tuning } from '../../src/music/tuning/pitch';
 
@@ -308,6 +311,87 @@ describe('TaalSequencer', () => {
     expect(v[0]).toBe(1); // sam
     expect(v[2]).toBeLessThan(v[1]!); // "Ge", the second bol of a matra
     expect(v[3]).toBeGreaterThan(v[4]!); // accented vs soft
+  });
+});
+
+describe('tap tempo', () => {
+  it('averages the last few taps', () => {
+    expect(tapTempo([0])).toBeNull();
+    expect(tapTempo([0, 0.5])).toBe(120);
+    expect(tapTempo([0, 0.5, 1.02, 1.5, 2.01])).toBe(119);
+    // Only the last six taps count.
+    expect(tapTempo([0, 1, 2, 2.5, 3, 3.5, 4, 4.5, 5])).toBe(120);
+  });
+
+  it('starts again after a pause', () => {
+    expect(tapTempo([0, 1, 2, 10, 10.25])).toBe(240);
+    expect(tapTempo([0, 1, 2, 10])).toBeNull();
+  });
+
+  it('stays in the tempo range', () => {
+    expect(tapTempo([0, 0.01])).toBe(600);
+    expect(tapTempo([0, 2.4, 4.8])).toBe(25);
+  });
+});
+
+describe('practice settings', () => {
+  it('sanitizes the ramp and count-in', () => {
+    expect(sanitizeRamp(undefined)).toEqual(DEFAULT_RAMP);
+    expect(sanitizeRamp({ on: true, step: 50, every: 0, target: 9999 })).toEqual({ on: true, step: 20, every: 1, target: 600 });
+    const known = () => true;
+    expect(sanitizeTabla({ countIn: 4 }, known).countIn).toBe(4);
+    expect(sanitizeTabla({ countIn: 5 }, known).countIn).toBe(0);
+    expect(sanitizeTabla({}, known).ramp).toEqual(DEFAULT_RAMP);
+  });
+});
+
+describe('tempo ramp', () => {
+  // Four matras of one bol each: a cycle lasts 4 beats.
+  const four = () => parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+
+  it('steps the tempo exactly at sam every N cycles until the target', () => {
+    const seq = new TaalSequencer(four(), 60, 0);
+    seq.setRamp({ step: 30, everyCycles: 2, target: 120 });
+    const { beats } = collect(seq, 30, 0.07);
+    const sams = beats.filter((b) => b.matra === 0);
+    expect(sams.map((b) => b.tempo).slice(0, 6)).toEqual([60, 60, 90, 90, 120, 120]);
+    // Cycles 0 and 1 at 60 (8 s), then cycles 2 and 3 at 90 (2 × 4 × 2/3 s).
+    expect(sams[2]!.time).toBeCloseTo(8, 9);
+    expect(sams[4]!.time).toBeCloseTo(8 + 16 / 3, 9);
+    // Each matra lasts 60/tempo of its cycle, with no drift.
+    const third = beats.filter((b) => b.cycle === 2);
+    for (let i = 1; i < third.length; i++) expect(third[i]!.time - third[i - 1]!.time).toBeCloseTo(60 / 90, 9);
+    expect(seq.ramping).toBe(false);
+  });
+
+  it('steps down toward a slower target, and never past it', () => {
+    const seq = new TaalSequencer(four(), 100, 0);
+    seq.setRamp({ step: 30, everyCycles: 1, target: 50 });
+    const { beats } = collect(seq, 40, 0.05);
+    expect(beats.filter((b) => b.matra === 0).map((b) => b.tempo).slice(0, 4)).toEqual([100, 70, 50, 50]);
+  });
+
+  it('lands on the same times however the scheduling windows fall', () => {
+    const a = new TaalSequencer(four(), 60, 0);
+    const b = new TaalSequencer(four(), 60, 0);
+    a.setRamp({ step: 7, everyCycles: 1, target: 200 });
+    b.setRamp({ step: 7, everyCycles: 1, target: 200 });
+    const ta = collect(a, 20, 0.013).strokes.map((x) => x.time);
+    const tb = collect(b, 20, 0.29).strokes.map((x) => x.time);
+    const n = Math.min(ta.length, tb.length);
+    expect(n).toBeGreaterThan(20);
+    for (let i = 0; i < n; i++) expect(ta[i]).toBeCloseTo(tb[i]!, 9);
+  });
+
+  it('stops when cleared, and counts afresh when set again', () => {
+    const seq = new TaalSequencer(four(), 60, 0);
+    seq.setRamp({ step: 10, everyCycles: 1, target: 200 });
+    collect(seq, 4.5);
+    expect(seq.currentTempo).toBe(70);
+    seq.setRamp(null);
+    collect(seq, 20);
+    expect(seq.currentTempo).toBe(70);
+    expect(seq.ramping).toBe(false);
   });
 });
 

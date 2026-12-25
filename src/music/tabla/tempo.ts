@@ -82,3 +82,49 @@ export function sanitizeLayaThresholds(input: unknown): LayaThresholds {
 export function secondsPerMatra(tempo: number): number {
   return 60 / tempo;
 }
+
+/** Taps further apart than this start a new count. */
+export const TAP_RESET_S = 2.5;
+const TAP_WINDOW = 6;
+
+/**
+ * Tempo from tap times in seconds, oldest first: the average of the last few intervals, or null
+ * until there are two taps. A pause longer than `TAP_RESET_S` starts counting again.
+ */
+export function tapTempo(times: readonly number[]): number | null {
+  let start = times.length - 1;
+  while (start > 0 && times[start]! - times[start - 1]! <= TAP_RESET_S && times.length - start < TAP_WINDOW) start--;
+  const taps = times.slice(start);
+  if (taps.length < 2) return null;
+  const span = taps[taps.length - 1]! - taps[0]!;
+  if (!(span > 0)) return null;
+  return clampTempo((60 * (taps.length - 1)) / span);
+}
+
+/** Gradual tempo increase (or decrease) for riyaz: `step` every `every` cycles up to `target`. */
+export interface RampSettings {
+  on: boolean;
+  step: number;
+  every: number;
+  target: number;
+}
+
+export const RAMP_STEP_MAX = 20;
+export const RAMP_EVERY_MAX = 16;
+export const DEFAULT_RAMP: RampSettings = { on: false, step: 5, every: 4, target: 240 };
+
+export function sanitizeRamp(input: unknown): RampSettings {
+  const o = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
+  const d = DEFAULT_RAMP;
+  const int = (v: unknown, fallback: number, min: number, max: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : fallback;
+  return {
+    on: typeof o.on === 'boolean' ? o.on : d.on,
+    step: int(o.step, d.step, 1, RAMP_STEP_MAX),
+    every: int(o.every, d.every, 1, RAMP_EVERY_MAX),
+    target: int(o.target, d.target, TEMPO_MIN, TEMPO_MAX),
+  };
+}
+
+/** Matras of count-in before sam when the tabla starts. */
+export const COUNT_IN_CHOICES: readonly number[] = [0, 2, 4, 8];
