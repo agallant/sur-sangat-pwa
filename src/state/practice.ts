@@ -89,14 +89,27 @@ export class PracticeTracker {
     }
   }
 
-  /** Ends a paused session once the resume window has passed. Call now and then (and on hide). */
+  /**
+   * Ends a paused session once the resume window has passed, and splits one that reaches the
+   * longest session the log keeps. Call now and then (and on hide).
+   */
   expire(now: number): void {
-    const o = this.open;
+    const limit = MAX_SESSION_S * 1000;
+    let o = this.open;
+    // Played without a break past the limit: log the first part, carry on in a new session.
+    while (o && o.since !== null && o.banked + (now - o.since) >= limit) {
+      const cut = o.since + (limit - o.banked);
+      o.banked = limit;
+      this.close();
+      o = { start: cut, banked: 0, since: cut, pausedAt: null, thekas: o.thekas.slice(-1), tempoMin: null, tempoMax: null };
+      this.open = o;
+    }
     if (o && o.since === null && o.pausedAt !== null && now - o.pausedAt > RESUME_GAP_MS) this.close();
   }
 
   /** Ends the session now (closing the app), logging it if it was long enough. */
   flush(now: number): void {
+    this.expire(now);
     const o = this.open;
     if (!o) return;
     if (o.since !== null) {

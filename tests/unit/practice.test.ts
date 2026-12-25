@@ -114,6 +114,17 @@ describe('practice log', () => {
     expect(sanitizeLog([{ start: T0, seconds: MAX_SESSION_S + 1, thekas: [] }])).toEqual([]);
   });
 
+  it('splits a session at the longest the log keeps, so every part survives a reload', () => {
+    const T0 = Date.UTC(2026, 0, 5, 9);
+    const DAY = 24 * 3600 * S;
+    const { t, entries } = tracker();
+    t.update(on('Teentaal'), T0);
+    t.flush(T0 + 40 * DAY);
+    expect(entries.map((e) => e.seconds)).toEqual([MAX_SESSION_S, 40 * 24 * 3600 - MAX_SESSION_S]);
+    expect(entries[1]).toMatchObject({ start: T0 + MAX_SESSION_S * S, thekas: ['Teentaal'] });
+    expect(sanitizeLog(JSON.parse(JSON.stringify(entries)))).toEqual(entries);
+  });
+
   it('keeps every theka a session can record through a reload', () => {
     const T0 = Date.UTC(2026, 0, 5, 9);
     const { t, entries } = tracker();
