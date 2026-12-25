@@ -130,9 +130,10 @@ function refresh(): void {
 }
 
 function checkpoint(now: number): void {
+  // First, as taking it may split off and save a finished part of the session.
+  const entry = tracker.snapshot(now);
   // After a failed save, retry the log: once it is saved, older copies aren't needed.
   const saved = practiceSaved.peek() || save(practiceLog.peek());
-  const entry = tracker.snapshot(now);
   // While the log can't be saved, keep the copies of other sessions; replace this session's own.
   const kept = saved ? [] : readPending().filter((e) => e.start !== entry?.start);
   const copies = entry ? [...kept, entry] : kept;

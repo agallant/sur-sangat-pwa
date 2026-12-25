@@ -330,6 +330,40 @@ describe('practice log and foot pedal', () => {
     await context.close();
   });
 
+  it('keeps the part split off a 31-day session when the app is hidden and its save fails', async () => {
+    const context = await browser.newContext(PHONE);
+    await context.addInitScript(() => {
+      const setItem = Storage.prototype.setItem;
+      const w = window as unknown as { failLog: boolean; hide: () => void };
+      w.failLog = false;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (w.failLog && key === 'sursangat:practice') throw new DOMException('full', 'QuotaExceededError');
+        return setItem.call(this, key, value);
+      };
+      let hidden = false;
+      Object.defineProperty(document, 'visibilityState', { get: () => (hidden ? 'hidden' : 'visible') });
+      w.hide = () => {
+        hidden = true;
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+    });
+    const page = await context.newPage();
+    await page.goto(appUrl());
+    await page.getByRole('button', { name: 'Play tanpura' }).click();
+    await expect.poll(() => page.locator('.practice-link__clock').textContent(), { timeout: 20_000 }).toMatch(/^0:0[1-9]$/);
+    await page.clock.install();
+    // The log was saved until now; from here its writes fail. 32 days pass before the next refresh.
+    await page.evaluate(() => {
+      (window as unknown as { failLog: boolean }).failLog = true;
+    });
+    await page.clock.fastForward(32 * 24 * 3600e3);
+    await page.evaluate(() => (window as unknown as { hide: () => void }).hide());
+    const copies = JSON.parse((await page.evaluate(() => localStorage.getItem('sursangat:practice-pending'))) ?? '[]') as { seconds: number }[];
+    // The 31-day part that couldn't be logged, and the open part after it.
+    expect(copies.map((c) => c.seconds > 30 * 24 * 3600)).toEqual([true, false]);
+    await context.close();
+  });
+
   it('keeps a copy of every session, and refreshes the open one, while the log cannot be saved', async () => {
     const context = await browser.newContext(PHONE);
     await context.addInitScript(() => {
