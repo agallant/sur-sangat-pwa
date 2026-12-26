@@ -12,6 +12,8 @@ import {
   renamePreset,
   savePreset,
 } from '../../state/store';
+import { sharePreset } from '../../state/share';
+import { SharePanel } from '../share/SharePanel';
 
 function summary(p: Preset): string {
   const { pitch, tabla, tanpura } = p.session;
@@ -23,7 +25,10 @@ function PresetRow({ preset, onMessage }: { preset: Preset; onMessage: (m: strin
   const renaming = useSignal(false);
   const name = useSignal(preset.name);
   const nameError = useSignal('');
+  const sharing = useSignal(false);
   const full = library.value.presets.length >= MAX_PRESETS;
+  // A preset that plays one of your own thekas brings it along in the link.
+  const ownTheka = library.value.thekas.find((t) => t.id === preset.session.tabla.thekaId) ?? null;
   return (
     <li class="preset">
       <div class="preset__main">
@@ -127,6 +132,9 @@ function PresetRow({ preset, onMessage }: { preset: Preset; onMessage: (m: strin
           >
             Duplicate
           </button>
+          <button type="button" class="btn" aria-expanded={sharing.value} onClick={() => (sharing.value = !sharing.value)}>
+            Share
+          </button>
           <button
             type="button"
             class="btn btn--danger"
@@ -141,6 +149,7 @@ function PresetRow({ preset, onMessage }: { preset: Preset; onMessage: (m: strin
           </button>
         </div>
       </details>
+      {sharing.value && <SharePanel title={preset.name} hash={sharePreset(preset, ownTheka)} onClose={() => (sharing.value = false)} />}
     </li>
   );
 }
