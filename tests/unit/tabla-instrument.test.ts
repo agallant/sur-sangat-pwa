@@ -196,7 +196,8 @@ async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')
   const ctx = new FakeAudioContext({ sampleRate });
   ctx.state = 'running';
   const ticker = new ManualTicker();
-  const inst = new TablaInstrument(renderer, (c) => new LookaheadClock(() => c.currentTime, ticker, { lookahead: 0.2 }));
+  let clock: LookaheadClock | null = null;
+  const inst = new TablaInstrument(renderer, (c) => (clock = new LookaheadClock(() => c.currentTime, ticker, { lookahead: 0.2 })));
   inst.setPitch(277, 104);
   inst.setTheka(theka);
   inst.setConfig({ ...DEFAULT_TABLA, ...config });
@@ -208,7 +209,7 @@ async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')
       ticker.fire();
     }
   };
-  return { ctx, inst, run, ticker, out };
+  return { ctx, inst, run, ticker, out, clock: () => clock! };
 }
 
 /** Which drum a source plays through: its gain goes to the dayan or bayan bus. */
@@ -843,6 +844,43 @@ describe('lehra', () => {
     expect(notes.map((o) => o.startedAt)).toEqual([0, 1, 2, 3]);
     expect(notes[2]!.stoppedAt!).toBeLessThanOrEqual(3 + 0.25 + 1e-9);
     expect(notes[3]!.frequency.value).toBeCloseTo(notes[0]!.frequency.value, 9);
+  });
+
+  it('keeps an end the hidden-page window already reached, after the page is shown again', async () => {
+    // Yaman · 8 on Keherwa 1 at 20 (3 s a matra): matra 1 is "N.,R", so Ni ends and Re starts at
+    // 4.5 s, where no stroke falls; the next stroke is at 6 s. Hidden at about 3.1 s, the longer
+    // window queues Re. Shown again, the window shrinks below 4.5 s; a slowdown then must leave
+    // Ni's end, since Re is already queued to start there.
+    const config = { ...DEFAULT_TABLA, tempo: 20, variation: 0, ...lehra('l8-yaman') };
+    const { ctx, inst, run, clock } = await setup(config, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(3.1);
+    clock().setHidden(true);
+    run(0.1);
+    clock().setHidden(false);
+    run(0.1);
+    const [ni, re] = ctx.oscillators.filter((o) => o.type === 'square').slice(1, 3);
+    expect(re!.startedAt).toBe(4.5);
+    const before = ni!.stoppedAt;
+    inst.setConfig({ ...config, tempo: 10 });
+    expect(ni!.stoppedAt).toBe(before);
+  });
+
+  it('follows the latest of two tempo changes made between scheduling passes', async () => {
+    // Ga held from 2 s to position 4. At about 2.5 s, up to 600 moves position 4 into the window
+    // already scheduled; straight back to 60, before the next pass, puts it back at 4 s.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l16-bhupali') };
+    const { ctx, inst, run } = await setup(config);
+    inst.start(0);
+    run(2.5);
+    const ga = ctx.oscillators.filter((o) => o.type === 'square')[2]!;
+    const before = ga.stoppedAt!;
+    inst.setConfig({ ...config, tempo: 600 });
+    expect(ga.stoppedAt!).toBeLessThan(before);
+    inst.setConfig({ ...config, tempo: 60 });
+    expect(ga.stoppedAt!).toBeCloseTo(before, 9);
+    run(1.6);
+    expect(ctx.oscillators.filter((o) => o.type === 'square')[3]!.startedAt!).toBeCloseTo(4, 9);
   });
 
   it('keeps that cut when the tempo slows before it', async () => {

@@ -64,6 +64,11 @@ interface LehraVoice {
   endPos: number | null;
   /** When that beat position falls, as last timed. */
   endAt: number;
+  /**
+   * Scheduling has reached the end: the stroke or note after it is queued at that time, so a
+   * tempo change no longer moves it.
+   */
+  committed: boolean;
 }
 
 /** Each oscillator of a lehra note, as a multiple of the note's pitch: type, pitch, level. */
@@ -156,8 +161,6 @@ export class TablaInstrument implements Instrument {
   private readonly tempoListeners = new Set<(tempo: number) => void>();
   /** Last tempo the sequencer was seen to reach, so each change is announced once. */
   private scheduledTempo = 0;
-  /** Everything before this time is scheduled. */
-  private scheduledUntil = 0;
   /** A tempo this instrument announced, expected back once through `setConfig` (and ignored). */
   private echoTempo: number | null = null;
   private readonly tempoTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -324,7 +327,6 @@ export class TablaInstrument implements Instrument {
     this.sequencer = new TaalSequencer(this.theka, this.config.tempo, when + count * spm);
     this.sequencer.setRamp(rampOf(this.config.ramp));
     this.scheduledTempo = this.config.tempo;
-    this.scheduledUntil = 0;
     this.scheduledHeard = null;
     this.clock.add(this.task);
   }
@@ -380,7 +382,6 @@ export class TablaInstrument implements Instrument {
     // A ramp steps the tempo only at a sam, which no lehra note crosses, so notes already queued
     // keep their timing; notes queued from here are timed at the new tempo.
     const { strokes, beats } = this.sequencer.advance(until);
-    this.scheduledUntil = until;
     for (const b of beats) {
       this.beats.push(b);
       if (this.beats.length > BEAT_LOG) this.beats.shift();
@@ -401,6 +402,8 @@ export class TablaInstrument implements Instrument {
       this.queueLehra(b, now);
     }
     this.playLehra(until, now);
+    // Ends this pass reached are fixed now: what follows them is queued at those times.
+    for (const v of this.lehraVoices) if (v.endAt < until) v.committed = true;
     for (const s of strokes) this.play(s, now);
   }
 
@@ -470,7 +473,7 @@ export class TablaInstrument implements Instrument {
       osc.stop(stopAt);
       oscillators.push(osc);
     }
-    const voice: LehraVoice = { oscillators, gain, start: time, stopAt, swara, octave, end, endPos, endAt };
+    const voice: LehraVoice = { oscillators, gain, start: time, stopAt, swara, octave, end, endPos, endAt, committed: false };
     oscillators[0]!.onended = () => {
       gain.disconnect();
       this.lehraVoices.delete(voice);
@@ -486,15 +489,15 @@ export class TablaInstrument implements Instrument {
 
   /**
    * After a tempo change: moves the end of each held note to where its beat position now falls,
-   * so it ends with its matra. An end already inside the scheduled window keeps its time, as the
+   * so it ends with its matra. An end that scheduling has already reached keeps its time, as the
    * strokes and notes scheduled there do (the note after it is already queued to start then).
-   * That covers every note in its release, which begins well within the window.
+   * That covers every note in its release, which begins well within the lookahead.
    */
   private retimeLehra(now: number): void {
     const seq = this.sequencer;
     if (!seq) return;
     for (const v of this.lehraVoices) {
-      if (v.endPos === null || v.endAt < this.scheduledUntil) continue;
+      if (v.endPos === null || v.committed) continue;
       v.endAt = seq.timeAt(v.endPos);
       const end = Math.max(now, this.lehraEnd(v.start, v.endAt));
       if (end === v.end) continue;
