@@ -214,14 +214,20 @@ describe('sharing', () => {
     expect(link.startsWith(appUrl() + '#share=')).toBe(true);
     await page.getByRole('img', { name: /QR code for the link/ }).waitFor();
     // The 4-module light margin the QR standard asks for, so cameras find the code on the dark panel.
-    const margins = await page.locator('.share__qr path').evaluate((path) => {
-      const size = Number((path.closest('svg')?.getAttribute('viewBox') ?? '').split(' ')[2]);
+    const qr = await page.locator('.share__qr path').evaluate((path) => {
+      const svg = path.closest('svg');
+      const size = Number((svg?.getAttribute('viewBox') ?? '').split(' ')[2]);
       const moves = [...(path.getAttribute('d') ?? '').matchAll(/M(\d+) (\d+)/g)];
       const xs = moves.map((m) => Number(m[1]));
       const ys = moves.map((m) => Number(m[2]));
-      return [Math.min(...xs), Math.min(...ys), size - 1 - Math.max(...xs), size - 1 - Math.max(...ys)];
+      // The light square behind the code, covering the whole viewBox, margin included.
+      const rect = svg?.querySelector('rect');
+      const background = rect ? [rect.getAttribute('fill'), Number(rect.getAttribute('width')), Number(rect.getAttribute('height'))] : null;
+      return { size, modules: xs.length, background, margins: [Math.min(...xs), Math.min(...ys), size - 1 - Math.max(...xs), size - 1 - Math.max(...ys)] };
     });
-    expect(Math.min(...margins)).toBeGreaterThanOrEqual(4);
+    expect(qr.modules).toBeGreaterThan(0);
+    expect(qr.background).toEqual(['#fff', qr.size, qr.size]);
+    expect(Math.min(...qr.margins)).toBeGreaterThanOrEqual(4);
     expect(await horizontalOverflow(page)).toBe(0);
     expect(await smallTapTargets(page)).toEqual([]);
 
