@@ -1,5 +1,6 @@
 import { useSignal } from '@preact/signals';
 import { useMemo } from 'preact/hooks';
+import { StorageWarning } from '../components/StorageWarning';
 import { STYLE_LABEL } from '../music/tanpura/pattern';
 import { noteLabel } from '../music/tuning/pitch';
 import { isRejected, toTheka } from '../state/library';
@@ -114,6 +115,7 @@ export function SharedScreen({ hash }: { hash: string }) {
         <h1 class="topbar__title">Shared with you</h1>
         <span />
       </header>
+      <StorageWarning />
       <main class="settings">{body}</main>
     </div>
   );

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { encode } from 'uqr';
 import { isRejected, sessionOf, type Preset, type UserTheka } from '../../src/state/library';
 import { DEFAULT_SETTINGS } from '../../src/state/settings';
-import { MAX_SHARE_LENGTH, SHARE_PREFIX, isShareHash, readShare, sharePreset, shareTheka, shareUrl } from '../../src/state/share';
+import { MAX_SHARE_LENGTH, SHARE_PREFIX, fitsInLink, isShareHash, readShare, sharePreset, shareTheka, shareUrl } from '../../src/state/share';
 import { importSharedPreset, importSharedTheka, library, saveUserTheka } from '../../src/state/store';
 
 const theka: UserTheka = {
@@ -80,6 +80,23 @@ describe('share links', () => {
 
   it('builds the link on the app address, dropping any hash already there', () => {
     expect(shareUrl('https://a.b/app/#settings', '#share=xyz')).toBe('https://a.b/app/#share=xyz');
+  });
+
+  it('know when a theka is too long for a link, so none is offered that would not open', () => {
+    expect(fitsInLink(shareTheka(theka))).toBe(true);
+    // The longest theka the editor accepts: 128 vibhags of 13 bols, names of 40 Devanagari letters.
+    const huge: UserTheka = {
+      ...theka,
+      name: 'क'.repeat(40),
+      taal: 'ख'.repeat(40),
+      notation: Array.from({ length: 128 }, () => Array(13).fill('Dha').join(' ')).join(' | '),
+      markers: ['X', ...Array<string>(127).fill('9')],
+    };
+    const hash = shareTheka(huge);
+    expect(fitsInLink(hash)).toBe(false);
+    expect(isRejected(readShare(hash))).toBe(true);
+    // Whatever fits is accepted when read back.
+    expect(isRejected(readShare(shareTheka(theka)))).toBe(false);
   });
 
   it('refuse damaged, oversized, unknown and invalid links with a reason', () => {

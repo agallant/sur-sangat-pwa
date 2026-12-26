@@ -186,6 +186,8 @@ h3 {
   font-size: 1.2rem;
   color: var(--gold);
   letter-spacing: 0.03em;
+  /* Titles can carry a name that is one long word. */
+  overflow-wrap: anywhere;
 }
 
 .panel__subtitle {
@@ -1370,6 +1372,8 @@ kbd {
 
 .share {
   display: grid;
+  /* One column, never wider than the panel: a long name or link wraps instead of widening it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
   margin-top: 0.75rem;
   padding: 0.75rem;
@@ -1380,6 +1384,7 @@ kbd {
 .share__title {
   margin: 0;
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .share__qr {

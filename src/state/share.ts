@@ -97,6 +97,11 @@ export function sharePreset(preset: Preset, theka: UserTheka | null): string {
   return SHARE_PREFIX + toBase64Url(JSON.stringify(wire));
 }
 
+/** Whether a share hash is short enough for `readShare` to accept, so the link can be offered. */
+export function fitsInLink(hash: string): boolean {
+  return hash.length - SHARE_PREFIX.length <= MAX_SHARE_LENGTH;
+}
+
 /** A full link for the app at `base` (e.g. https://user.github.io/sur-sangat-pwa/). */
 export function shareUrl(base: string, hash: string): string {
   return base.replace(/#.*$/, '') + hash;

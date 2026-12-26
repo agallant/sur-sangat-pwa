@@ -13,8 +13,7 @@ import './wake';
 
 type Screen = 'studio' | 'settings' | 'thekas' | 'practice' | 'shared';
 
-function screenFromHash(): Screen {
-  const h = window.location.hash;
+function screenFromHash(h: string): Screen {
   if (isShareHash(h)) return 'shared';
   return h === '#settings' ? 'settings' : h === '#thekas' ? 'thekas' : h === '#practice' ? 'practice' : 'studio';
 }
@@ -24,10 +23,13 @@ function screenFromHash(): Screen {
  * reload keeps the player where they were. Hash routing needs no server rewrites on GitHub Pages.
  */
 export function App() {
-  const screen = useSignal<Screen>(screenFromHash());
+  // The whole hash, not just the screen it names: opening another share link while one is shown
+  // must show the new one.
+  const hash = useSignal(window.location.hash);
+  const screen = screenFromHash(hash.value);
 
   useEffect(() => {
-    const onHash = () => (screen.value = screenFromHash());
+    const onHash = () => (hash.value = window.location.hash);
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -42,13 +44,14 @@ export function App() {
   }, [layout, motion]);
 
   const view =
-    screen.value === 'settings' ? (
+    screen === 'settings' ? (
       <SettingsScreen />
-    ) : screen.value === 'thekas' ? (
+    ) : screen === 'thekas' ? (
       <ThekasScreen />
-    ) : screen.value === 'shared' ? (
-      <SharedScreen hash={window.location.hash} />
-    ) : screen.value === 'practice' ? (
+    ) : screen === 'shared' ? (
+      // Keyed by the link, so each one starts afresh and needs its own confirmation.
+      <SharedScreen key={hash.value} hash={hash.value} />
+    ) : screen === 'practice' ? (
       <PracticeScreen />
     ) : (
       <StudioScreen />

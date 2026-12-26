@@ -223,6 +223,29 @@ describe('sharing', () => {
     await page.context().close();
   });
 
+  it('shows each link it is given afresh, even one opened while another is on screen', async () => {
+    const { page, errors } = await openApp(browser, PHONE, hash);
+    await page.getByRole('button', { name: 'Add to my thekas' }).click();
+    await page.getByText('Added “Friend’s Keherwa” to your thekas.').waitFor();
+    // A second link, with a long unbroken name, opened without leaving the screen.
+    const long = 'Ekdumlambanaamjismeinkoijagahnahinhaiyar' // 40 letters, the most a name may have;
+    const other = { v: 1, t: { ...shared.t, n: long, no: 'Dha Dhin Dhin Dha | Dha Tin Tin Ta', bpm: 120 } };
+    await page.evaluate((h) => (location.hash = h), '#share=' + Buffer.from(JSON.stringify(other)).toString('base64url'));
+    await page.getByRole('heading', { name: `A shared theka: ${long}` }).waitFor();
+    // It needs its own confirmation: nothing carries over from the first link.
+    expect(await page.getByText('Added “Friend’s Keherwa”').count()).toBe(0);
+    await page.getByRole('button', { name: 'Add to my thekas' }).click();
+    await page.getByText(`Added “${long}” to your thekas.`).waitFor();
+    expect(await horizontalOverflow(page)).toBe(0);
+    // Its share panel fits a phone too.
+    await page.evaluate(() => (location.hash = '#thekas'));
+    await page.getByRole('button', { name: 'Share', exact: true }).last().click();
+    await page.getByRole('img', { name: /QR code for the link/ }).waitFor();
+    expect(await horizontalOverflow(page)).toBe(0);
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
   it('explains a damaged link instead of failing', async () => {
     const { page, errors } = await openApp(browser, PHONE, '#share=broken');
     await page.getByRole('heading', { name: 'This link can’t be used' }).waitFor();
