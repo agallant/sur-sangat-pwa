@@ -58,6 +58,10 @@ interface LehraVoice {
   /** The note's swara and octave, so a change of Sa or temperament can retune it. */
   swara: Swara;
   octave: number;
+  /** When the release begins. */
+  end: number;
+  /** Beat position where the note ends, so a tempo change can move its end; null once cut. */
+  endPos: number | null;
 }
 
 /** Each oscillator of a lehra note, as a multiple of the note's pitch: type, pitch, level. */
@@ -215,8 +219,10 @@ export class TablaInstrument implements Instrument {
     // A step announced after this would overwrite the player's tempo in the settings.
     for (const t of this.tempoTimers) clearTimeout(t);
     this.tempoTimers.clear();
-    this.sequencer?.setTempo(tempo, (this.ctx as AudioContext).currentTime);
+    const now = (this.ctx as AudioContext).currentTime;
+    this.sequencer?.setTempo(tempo, now);
     this.scheduledTempo = this.sequencer?.currentTempo ?? 0;
+    this.retimeLehra(now);
   }
 
   async attach(ctx: BaseAudioContext, output: AudioNode): Promise<void> {
@@ -366,6 +372,8 @@ export class TablaInstrument implements Instrument {
 
   private schedule(until: number, now: number): void {
     if (!this.sequencer) return;
+    // A ramp steps the tempo only at a sam, which no lehra note crosses, so notes already queued
+    // keep their timing; notes queued from here are timed at the new tempo.
     const { strokes, beats } = this.sequencer.advance(until);
     for (const b of beats) {
       this.beats.push(b);
@@ -407,24 +415,35 @@ export class TablaInstrument implements Instrument {
     for (const note of notesInMatra(l, b.matra)) this.lehraPending.push({ beat: b, note });
   }
 
-  /** Schedules the queued lehra notes that start before `until`, timed from their matra now. */
+  /**
+   * Schedules the queued lehra notes that start before `until`. They are timed by beat position
+   * on the sequencer's clock, as the strokes are, so a tempo change moves them with the theka.
+   */
   private playLehra(until: number, now: number): void {
+    const seq = this.sequencer;
+    if (!seq) return;
     let kept = 0;
     for (const p of this.lehraPending) {
       const { beat: b, note: n } = p;
-      const start = b.time + (n.start - b.matra) * b.duration;
-      if (start < until) this.lehraNote(n.swara, n.octave, Math.max(start, now), n.length * b.duration);
+      const pos = b.position + n.start - b.matra;
+      const start = seq.timeAt(pos);
+      if (start < until) this.lehraNote(n.swara, n.octave, Math.max(start, now), pos + n.length);
       else this.lehraPending[kept++] = p;
     }
     this.lehraPending.length = kept;
   }
 
-  private lehraNote(swara: Swara, octave: number, time: number, duration: number): void {
+  /** When the release of a note starting at `time` and lasting until `until` begins. */
+  private lehraEnd(time: number, until: number): number {
+    return time + Math.max(LEHRA_ATTACK_S * 2, until - time - LEHRA_RELEASE_S * 0.5);
+  }
+
+  private lehraNote(swara: Swara, octave: number, time: number, endPos: number): void {
     const ctx = this.ctx!;
-    if (!this.lehraTone) return;
+    if (!this.lehraTone || !this.sequencer) return;
     const hz = this.lehraHz(swara, octave);
     const gain = ctx.createGain();
-    const end = time + Math.max(LEHRA_ATTACK_S * 2, duration - LEHRA_RELEASE_S * 0.5);
+    const end = this.lehraEnd(time, this.sequencer.timeAt(endPos));
     gain.gain.setValueAtTime(0, time);
     gain.gain.linearRampToValueAtTime(1, time + LEHRA_ATTACK_S);
     gain.gain.setTargetAtTime(0, end, LEHRA_RELEASE_S / 3);
@@ -443,7 +462,7 @@ export class TablaInstrument implements Instrument {
       osc.stop(stopAt);
       oscillators.push(osc);
     }
-    const voice: LehraVoice = { oscillators, gain, start: time, stopAt, swara, octave };
+    const voice: LehraVoice = { oscillators, gain, start: time, stopAt, swara, octave, end, endPos };
     oscillators[0]!.onended = () => {
       gain.disconnect();
       this.lehraVoices.delete(voice);
@@ -457,9 +476,31 @@ export class TablaInstrument implements Instrument {
     this.stopLehra(when);
   }
 
+  /**
+   * After a tempo change: moves the end of each note not yet released to where its beat position
+   * now falls, so a held note ends with its matra. Notes already releasing are left alone.
+   */
+  private retimeLehra(now: number): void {
+    const seq = this.sequencer;
+    if (!seq) return;
+    for (const v of this.lehraVoices) {
+      if (v.endPos === null || v.end <= now) continue;
+      const end = Math.max(now, this.lehraEnd(v.start, seq.timeAt(v.endPos)));
+      if (end === v.end) continue;
+      // The release is the only envelope event at or after the old end.
+      v.gain.gain.cancelScheduledValues(v.end);
+      v.gain.gain.setTargetAtTime(0, end, LEHRA_RELEASE_S / 3);
+      v.end = end;
+      v.stopAt = end + LEHRA_RELEASE_S * 2;
+      for (const o of v.oscillators) o.stop(v.stopAt);
+    }
+  }
+
   /** Silences lehra notes from `when`: queued ones never start, sounding ones fade quickly. */
   private stopLehra(when: number): void {
     for (const v of this.lehraVoices) {
+      // Cut: a later tempo change must not move its end past `when`.
+      v.endPos = null;
       if (v.stopAt <= when) continue;
       v.gain.gain.cancelScheduledValues(when);
       if (v.start >= when) v.gain.gain.setValueAtTime(0, when);

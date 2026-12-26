@@ -364,6 +364,22 @@ describe('tempo ramp', () => {
     expect(seq.ramping).toBe(false);
   });
 
+  it('gives the time of any beat position on the clock the strokes use, across tempo changes', () => {
+    // A ramp from 60 to 120 at the second sam (beat 4, at 4 s), then 120 to 60 at 4.5 s.
+    const seq = new TaalSequencer(four(), 60, 0);
+    seq.setRamp({ step: 60, everyCycles: 1, target: 120 });
+    const { beats } = seq.advance(4.1);
+    expect(beats.map((b) => b.position)).toEqual([0, 1, 2, 3, 4]);
+    // Before the step, positions keep the old tempo; after it, the new one.
+    expect(seq.timeAt(3.5)).toBeCloseTo(3.5, 9);
+    expect(seq.timeAt(5)).toBeCloseTo(4.5, 9);
+    seq.setTempo(60, 4.5);
+    // Position 5 is now at 4.5 s; later positions are a second apart, earlier ones half a second.
+    expect(seq.timeAt(4.5)).toBeCloseTo(4.25, 9);
+    expect(seq.timeAt(6)).toBeCloseTo(5.5, 9);
+    expect(seq.advance(5.6).beats.map((b) => b.time)).toEqual([expect.closeTo(4.5, 9), expect.closeTo(5.5, 9)]);
+  });
+
   it('steps down toward a slower target, and never past it', () => {
     const seq = new TaalSequencer(four(), 100, 0);
     seq.setRamp({ step: 30, everyCycles: 1, target: 50 });

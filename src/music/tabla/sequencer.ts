@@ -48,6 +48,8 @@ export interface BeatEvent {
   bols: string[];
   /** Tempo this matra starts at (a ramp changes it at sam). */
   tempo: number;
+  /** Global beat count at this matra's start, for `TaalSequencer.timeAt`. */
+  position: number;
 }
 
 /** Gradual tempo change: `step` matras/min every `everyCycles` cycles until `target`. */
@@ -81,6 +83,8 @@ export class TaalSequencer {
   /** Anchor: at `anchorTime` the sequence was at fractional beat `anchorBeat`. */
   private anchorTime: number;
   private anchorBeat = 0;
+  /** The anchor before the last tempo change, for positions just before it. */
+  private prevAnchor: { time: number; beat: number; tempo: number } | null = null;
   /** Next slot to schedule: global beat count, matra within the cycle, bol within the matra. */
   private beat = 0;
   private matra = 0;
@@ -116,6 +120,24 @@ export class TaalSequencer {
     return this.anchorTime + ((position - this.anchorBeat) * 60) / this.tempo;
   }
 
+  /**
+   * Time of a (fractional) global beat position, with the same clock the strokes use: a position
+   * before the last tempo change keeps the tempo it had then, a later one moves with the change.
+   */
+  timeAt(position: number): number {
+    const p = this.prevAnchor;
+    if (p && position < this.anchorBeat) return p.time + ((position - p.beat) * 60) / p.tempo;
+    return this.timeOf(position);
+  }
+
+  /** Moves the anchor to `beat` at `time`, from where `tempo` applies. */
+  private reanchor(time: number, beat: number, tempo: number): void {
+    this.prevAnchor = { time: this.anchorTime, beat: this.anchorBeat, tempo: this.tempo };
+    this.anchorTime = time;
+    this.anchorBeat = beat;
+    this.tempo = tempo;
+  }
+
   /** Fractional global beat position at `time`, at the current tempo. */
   private positionAt(time: number): number {
     return this.anchorBeat + ((time - this.anchorTime) * this.tempo) / 60;
@@ -126,10 +148,7 @@ export class TaalSequencer {
     const next = clampTempo(tempo);
     if (next === this.tempo) return;
     const t = Math.max(now, this.lastTime);
-    const position = this.positionAt(t);
-    this.anchorTime = t;
-    this.anchorBeat = position;
-    this.tempo = next;
+    this.reanchor(t, this.positionAt(t), next);
     // The matra in progress now ends at a different time: keep its duration true to that.
     const last = this.lastBeat;
     if (last && last.time + last.duration > t) {
@@ -156,10 +175,7 @@ export class TaalSequencer {
     if (this.rampCycles < r.everyCycles || r.target === this.tempo) return;
     this.rampCycles = 0;
     const next = r.target > this.tempo ? Math.min(r.target, this.tempo + r.step) : Math.max(r.target, this.tempo - r.step);
-    const time = this.timeOf(this.beat);
-    this.anchorTime = time;
-    this.anchorBeat = this.beat;
-    this.tempo = next;
+    this.reanchor(this.timeOf(this.beat), this.beat, next);
   }
 
   /** Switches theka at the next matra that hasn't been scheduled, starting from its sam. */
@@ -176,6 +192,7 @@ export class TaalSequencer {
     }
     this.anchorTime = time;
     this.anchorBeat = 0;
+    this.prevAnchor = null;
     this.beat = 0;
     this.matra = 0;
     this.sub = 0;
@@ -223,6 +240,7 @@ export class TaalSequencer {
           bols: m.bols.map((b) => b.bol ?? 'S'),
           theka: this.theka,
           tempo: this.tempo,
+          position: this.beat,
         };
         beats.push(beat);
         this.lastBeat = beat;

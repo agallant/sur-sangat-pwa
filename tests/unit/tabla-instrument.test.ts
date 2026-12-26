@@ -732,12 +732,51 @@ describe('lehra', () => {
     const { ctx, inst, run } = await setup(config, thekaById('t60')!.parsed);
     inst.start(0);
     run(1.05);
-    // To 120 at 1.05 s: the matra's remaining 0.95 takes 0.475 s, so it ends at 1.525 s and its
-    // second half starts halfway, at 1.2625 s.
+    // To 120 at 1.05 s, beat position 1.05: position 1.5 (the second half) is 0.45 beats on, at
+    // 1.275 s, and the next matra (position 2) at 1.525 s, as the strokes are.
     inst.setConfig({ ...config, tempo: 120 });
     run(0.6);
     const starts = ctx.oscillators.filter((o) => o.type === 'square').map((o) => o.startedAt!);
-    expect(starts.slice(0, 4)).toEqual([0, 1, expect.closeTo(1.2625, 9), expect.closeTo(1.525, 9)]);
+    expect(starts.slice(0, 4)).toEqual([0, 1, expect.closeTo(1.275, 9), expect.closeTo(1.525, 9)]);
+  });
+
+  it('starts a split note with the stroke at the same beat position after a big tempo change', async () => {
+    // Yaman · 8 on Keherwa 2 at 60: matra 2 is "N.,R" against "NaTi", both halves due at 1.5 s.
+    // Down to 10 at about 1.25 s, before either is scheduled: both move to the same new time,
+    // well over a second later.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l8-yaman') };
+    const { ctx, inst, run } = await setup(config, thekaById('t61')!.parsed);
+    inst.start(0);
+    run(1.25);
+    const t = ctx.currentTime;
+    const strokesBefore = ctx.sources.length;
+    inst.setConfig({ ...config, tempo: 10 });
+    run(2);
+    const expected = t + (1.5 - t) * 6;
+    const re = ctx.oscillators.filter((o) => o.type === 'square')[2]!;
+    expect(re.startedAt!).toBeCloseTo(expected, 9);
+    const ti = Math.min(...ctx.sources.slice(strokesBefore).map((s) => s.startedAt!));
+    expect(ti).toBeCloseTo(expected, 9);
+  });
+
+  it('ends a held note with its matra after a tempo change during it', async () => {
+    // Bhupali · 16 at 60: "S R G -", so Ga is held from 2 s to position 4, at 4 s. To 120 at
+    // about 2.5 s: position 4 comes sooner, and the note's release moves with it.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l16-bhupali') };
+    const { ctx, inst, run } = await setup(config);
+    inst.start(0);
+    run(2.5);
+    const t = ctx.currentTime;
+    const ga = ctx.oscillators.filter((o) => o.type === 'square')[2]!;
+    expect(ga.startedAt).toBe(2);
+    const before = ga.stoppedAt!;
+    inst.setConfig({ ...config, tempo: 120 });
+    const sam = t + (4 - t) * 0.5;
+    expect(ga.stoppedAt!).toBeCloseTo(before - (4 - sam), 9);
+    run(1);
+    // The next note, Pa, starts at position 4, where Ga's release now begins.
+    const pa = ctx.oscillators.filter((o) => o.type === 'square')[3]!;
+    expect(pa.startedAt!).toBeCloseTo(sam, 9);
   });
 
   it('stops the melody when it is switched off or changed, and plays only the new one', async () => {
@@ -773,6 +812,21 @@ describe('lehra', () => {
     const notes = ctx.oscillators.filter((o) => o.type === 'square');
     expect(notes.map((o) => o.startedAt)).toEqual([0, 1, 2]);
     expect(notes[2]!.stoppedAt!).toBeLessThanOrEqual(3 + 0.25 + 1e-9);
+  });
+
+  it('keeps that cut when the tempo slows before it', async () => {
+    // As above, with the switch scheduled by 2.85 s; then down to 30, which would otherwise
+    // stretch Ga's end (position 4) well past the switch at 3 s.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l16-bhupali') };
+    const { ctx, inst, run } = await setup(config);
+    inst.start(0);
+    run(2.05);
+    inst.setTheka(thekaById('t60')!.parsed);
+    run(0.8);
+    const ga = ctx.oscillators.filter((o) => o.type === 'square')[2]!;
+    expect(ga.stoppedAt!).toBeLessThanOrEqual(3 + 0.25 + 1e-9);
+    inst.setConfig({ ...config, tempo: 30 });
+    expect(ga.stoppedAt!).toBeLessThanOrEqual(3 + 0.25 + 1e-9);
   });
 
   it('still plays the notes due before such a switch when one late timer reaches both', async () => {
