@@ -3,18 +3,20 @@ import { useEffect } from 'preact/hooks';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { StudioScreen } from '../screens/StudioScreen';
 import { SharedScreen } from '../screens/SharedScreen';
+import { PracticeScreen } from '../screens/PracticeScreen';
 import { ThekasScreen } from '../screens/ThekasScreen';
 import { isShareHash } from '../state/share';
 import { settings } from '../state/store';
 import { installShortcuts, shortcutAnnouncement } from './keyboard';
+import './practice';
 import './wake';
 
-type Screen = 'studio' | 'settings' | 'thekas' | 'shared';
+type Screen = 'studio' | 'settings' | 'thekas' | 'practice' | 'shared';
 
 function screenFromHash(): Screen {
   const h = window.location.hash;
   if (isShareHash(h)) return 'shared';
-  return h === '#settings' ? 'settings' : h === '#thekas' ? 'thekas' : 'studio';
+  return h === '#settings' ? 'settings' : h === '#thekas' ? 'thekas' : h === '#practice' ? 'practice' : 'studio';
 }
 
 /**
@@ -46,6 +48,8 @@ export function App() {
       <ThekasScreen />
     ) : screen.value === 'shared' ? (
       <SharedScreen hash={window.location.hash} />
+    ) : screen.value === 'practice' ? (
+      <PracticeScreen />
     ) : (
       <StudioScreen />
     );

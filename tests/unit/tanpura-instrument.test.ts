@@ -85,6 +85,40 @@ describe('renderTanpuraString', () => {
     expect(power(hz)).toBeGreaterThan(power(hz * 1.5) * 100);
     expect(power(hz * 2)).toBeGreaterThan(power(hz * 1.5) * 100);
   });
+
+  it('starts a few cents sharp and settles to pitch', () => {
+    const sr = 16000;
+    const hz = 200;
+    const x = renderTanpuraString({ hz, sampleRate: sr, duration: 2, jawari: 0.6, seed: 4 });
+    // Frequency with the most energy near the 3rd harmonic, in 0.25-cent steps.
+    const peak = (t: number) => {
+      const start = Math.floor(t * sr);
+      const n = Math.floor(0.12 * sr);
+      let best = 0;
+      let bestC = 0;
+      for (let c = -40; c <= 40; c += 0.25) {
+        const f = 3 * hz * 2 ** (c / 1200);
+        let re = 0;
+        let im = 0;
+        for (let j = 0; j < n; j++) {
+          const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * j) / n);
+          re += w * x[start + j]! * Math.cos((2 * Math.PI * f * j) / sr);
+          im += w * x[start + j]! * Math.sin((2 * Math.PI * f * j) / sr);
+        }
+        const p = re * re + im * im;
+        if (p > best) {
+          best = p;
+          bestC = c;
+        }
+      }
+      return bestC;
+    };
+    const early = peak(0.01);
+    const settled = peak(1.2);
+    expect(Math.abs(settled)).toBeLessThan(1);
+    expect(early - settled).toBeGreaterThan(1.5);
+    expect(early - settled).toBeLessThan(10);
+  });
 });
 
 describe('TanpuraInstrument', () => {

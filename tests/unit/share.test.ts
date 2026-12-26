@@ -48,6 +48,30 @@ describe('share links', () => {
     expect(withOwn.preset.session.tabla.thekaId).toBe(withOwn.theka!.id);
   });
 
+  it('carry every setting of a preset, leaving defaults out of the link', () => {
+    const d = DEFAULT_SETTINGS;
+    const changed: Preset = {
+      ...preset('t60'),
+      session: {
+        ...sessionOf(d),
+        pitch: { ...d.pitch, tonic: d.pitch.tonic + 2 },
+        tabla: { ...d.tabla, thekaId: 't60', tempo: 72, countIn: 4, lehra: { id: 'l8-yaman', volume: 35 }, ramp: { ...d.tabla.ramp, on: true } },
+      },
+    };
+    const hash = sharePreset(changed, null);
+    const back = readShare(hash);
+    if (isRejected(back) || back.kind !== 'preset') throw new Error('expected a preset');
+    expect(back.preset.session).toEqual(changed.session);
+    // Only what differs from the defaults travels.
+    const sent = JSON.parse(atob(hash.slice(SHARE_PREFIX.length).replace(/-/g, '+').replace(/_/g, '/'))) as { p: { s: Record<string, unknown> } };
+    expect(Object.keys(sent.p.s).sort()).toEqual(['pitch', 'tabla']);
+    expect(Object.keys(sent.p.s.tabla as object).sort()).toEqual(['countIn', 'lehra', 'ramp', 'tempo', 'thekaId']);
+    // A preset of nothing but defaults still opens as one.
+    const plain = readShare(sharePreset({ ...changed, session: sessionOf(d) }, null));
+    if (isRejected(plain) || plain.kind !== 'preset') throw new Error('expected a preset');
+    expect(plain.preset.session).toEqual(sessionOf(d));
+  });
+
   it('are short enough for a QR code a phone camera reads easily', () => {
     const url = shareUrl('https://example.github.io/sur-sangat-pwa/', sharePreset(preset(theka.id), theka));
     expect(url.length).toBeLessThan(1200);

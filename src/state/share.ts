@@ -4,10 +4,13 @@
  * nothing about it is stored anywhere but in the link itself.
  *
  * The data is JSON with short keys, as base64url (so the link stays short enough for a QR code).
+ * A preset's settings leave out every value that is still the default: reading fills those in
+ * again, as it does for anything missing from a backup file.
  * An opened link is never applied on its own: the app shows what it holds and asks first, and
  * everything in it goes through the same checks as a backup file.
  */
 
+import { DEFAULT_SETTINGS } from './settings';
 import {
   isRejected,
   sanitizePreset,
@@ -17,6 +20,7 @@ import {
   type Rejected,
   type Session,
   type UserTheka,
+  sessionOf,
 } from './library';
 
 export const SHARE_PREFIX = '#share=';
@@ -68,9 +72,28 @@ export function shareTheka(theka: UserTheka): string {
   return SHARE_PREFIX + toBase64Url(JSON.stringify(wire));
 }
 
+const DEFAULT_SESSION = sessionOf(DEFAULT_SETTINGS);
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** `value` without what equals `fallback` (key by key in objects), or undefined if all of it does. */
+export function withoutDefaults(value: unknown, fallback: unknown): unknown {
+  if (isPlainObject(value) && isPlainObject(fallback)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      const slim = withoutDefaults(v, fallback[k]);
+      if (slim !== undefined) out[k] = slim;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  }
+  return JSON.stringify(value) === JSON.stringify(fallback) ? undefined : value;
+}
+
 /** The hash part of a link sharing `preset`, with the user theka it plays (if it plays one). */
 export function sharePreset(preset: Preset, theka: UserTheka | null): string {
-  const wire: Wire = { v: SHARE_VERSION, p: { n: preset.name, s: preset.session }, ...(theka ? { t: wireTheka(theka) } : {}) };
+  const wire: Wire = { v: SHARE_VERSION, p: { n: preset.name, s: (withoutDefaults(preset.session, DEFAULT_SESSION) ?? {}) as Session }, ...(theka ? { t: wireTheka(theka) } : {}) };
   return SHARE_PREFIX + toBase64Url(JSON.stringify(wire));
 }
 

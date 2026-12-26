@@ -6,12 +6,15 @@ import { NotationError, formatTheka, parseMatra, parseTheka } from '../../src/mu
 import { TaalSequencer, type StrokeEvent } from '../../src/music/tabla/sequencer';
 import {
   DEFAULT_LAYA_THRESHOLDS,
+  DEFAULT_RAMP,
   TEMPO_MAX,
   TEMPO_MIN,
   clampTempo,
   layaFor,
   layaRange,
   sanitizeLayaThresholds,
+  sanitizeRamp,
+  tapTempo,
 } from '../../src/music/tabla/tempo';
 import { ratioToCents, tonicHz, type Tuning } from '../../src/music/tuning/pitch';
 
@@ -51,7 +54,7 @@ describe('theka notation', () => {
   it('formats back to notation that parses to the same theka', () => {
     for (const t of THEKAS) {
       const text = formatTheka(t.parsed);
-      expect(parseTheka(text, t.markers)).toEqual(t.parsed);
+      expect(parseTheka(text, t.markers, t.tradition)).toEqual(t.parsed);
     }
   });
 });
@@ -130,8 +133,8 @@ describe('theka catalog', () => {
       ...Array.from({ length: 15 }, (_, i) => 60 + i),
     ];
     expect(numbers).toEqual(expected);
-    expect(THEKAS).toHaveLength(60);
-    expect(new Set(THEKAS.map((t) => t.id)).size).toBe(60);
+    expect(THEKA_SPECS).toHaveLength(60);
+    expect(new Set(THEKAS.map((t) => t.id)).size).toBe(THEKAS.length);
     expect(THEKA_GROUPS.flatMap((g) => g.ids)).toEqual(THEKAS.map((t) => t.id));
   });
 
@@ -308,6 +311,146 @@ describe('TaalSequencer', () => {
     expect(v[0]).toBe(1); // sam
     expect(v[2]).toBeLessThan(v[1]!); // "Ge", the second bol of a matra
     expect(v[3]).toBeGreaterThan(v[4]!); // accented vs soft
+  });
+});
+
+describe('tap tempo', () => {
+  it('averages the last few taps', () => {
+    expect(tapTempo([0])).toBeNull();
+    expect(tapTempo([0, 0.5])).toBe(120);
+    expect(tapTempo([0, 0.5, 1.02, 1.5, 2.01])).toBe(119);
+    // Only the last six taps count.
+    expect(tapTempo([0, 1, 2, 2.5, 3, 3.5, 4, 4.5, 5])).toBe(120);
+  });
+
+  it('starts again after a pause', () => {
+    expect(tapTempo([0, 1, 2, 10, 10.25])).toBe(240);
+    expect(tapTempo([0, 1, 2, 10])).toBeNull();
+  });
+
+  it('stays in the tempo range', () => {
+    expect(tapTempo([0, 0.01])).toBe(600);
+    expect(tapTempo([0, 2.4, 4.8])).toBe(25);
+  });
+});
+
+describe('practice settings', () => {
+  it('sanitizes the ramp and count-in', () => {
+    expect(sanitizeRamp(undefined)).toEqual(DEFAULT_RAMP);
+    expect(sanitizeRamp({ on: true, step: 50, every: 0, target: 9999 })).toEqual({ on: true, step: 20, every: 1, target: 600 });
+    const known = () => true;
+    expect(sanitizeTabla({ countIn: 4 }, known).countIn).toBe(4);
+    expect(sanitizeTabla({ countIn: 5 }, known).countIn).toBe(0);
+    expect(sanitizeTabla({}, known).ramp).toEqual(DEFAULT_RAMP);
+  });
+});
+
+describe('tempo ramp', () => {
+  // Four matras of one bol each: a cycle lasts 4 beats.
+  const four = () => parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+
+  it('steps the tempo exactly at sam every N cycles until the target', () => {
+    const seq = new TaalSequencer(four(), 60, 0);
+    seq.setRamp({ step: 30, everyCycles: 2, target: 120 });
+    const { beats } = collect(seq, 30, 0.07);
+    const sams = beats.filter((b) => b.matra === 0);
+    expect(sams.map((b) => b.tempo).slice(0, 6)).toEqual([60, 60, 90, 90, 120, 120]);
+    // Cycles 0 and 1 at 60 (8 s), then cycles 2 and 3 at 90 (2 × 4 × 2/3 s).
+    expect(sams[2]!.time).toBeCloseTo(8, 9);
+    expect(sams[4]!.time).toBeCloseTo(8 + 16 / 3, 9);
+    // Each matra lasts 60/tempo of its cycle, with no drift.
+    const third = beats.filter((b) => b.cycle === 2);
+    for (let i = 1; i < third.length; i++) expect(third[i]!.time - third[i - 1]!.time).toBeCloseTo(60 / 90, 9);
+    expect(seq.ramping).toBe(false);
+  });
+
+  it('gives the time of any beat position on the clock the strokes use, across tempo changes', () => {
+    // A ramp from 60 to 120 at the second sam (beat 4, at 4 s), then 120 to 60 at 4.5 s.
+    const seq = new TaalSequencer(four(), 60, 0);
+    seq.setRamp({ step: 60, everyCycles: 1, target: 120 });
+    const { beats } = seq.advance(4.1);
+    expect(beats.map((b) => b.position)).toEqual([0, 1, 2, 3, 4]);
+    // Before the step, positions keep the old tempo; after it, the new one.
+    expect(seq.timeAt(3.5)).toBeCloseTo(3.5, 9);
+    expect(seq.timeAt(5)).toBeCloseTo(4.5, 9);
+    seq.setTempo(60, 4.5);
+    // Position 5 is now at 4.5 s; later positions are a second apart, earlier ones half a second.
+    expect(seq.timeAt(4.5)).toBeCloseTo(4.25, 9);
+    expect(seq.timeAt(6)).toBeCloseTo(5.5, 9);
+    expect(seq.advance(5.6).beats.map((b) => b.time)).toEqual([expect.closeTo(4.5, 9), expect.closeTo(5.5, 9)]);
+  });
+
+  it('keeps that clock true for every matra handed out in one call, across several ramp steps', () => {
+    // A cycle of 4 beats at 240 lasts a second; one late call reaches several sams, each with a
+    // ramp step. Every matra of the call keeps its time on the clock.
+    const seq = new TaalSequencer(four(), 240, 0);
+    seq.setRamp({ step: 20, everyCycles: 1, target: 300 });
+    const { beats } = seq.advance(3);
+    expect(new Set(beats.map((b) => b.tempo)).size).toBeGreaterThanOrEqual(3);
+    for (const b of beats) expect(seq.timeAt(b.position)).toBeCloseTo(b.time, 9);
+    // Earlier anchors are let go once no later call can ask about them.
+    seq.advance(6);
+    const { beats: later } = seq.advance(6.5);
+    for (const b of later) expect(seq.timeAt(b.position)).toBeCloseTo(b.time, 9);
+  });
+
+  it('keeps the anchor a later call can still ask about, across a manual change between calls', () => {
+    // Beat 1 at 1 s is the last handed out; at 1.25 s the tempo doubles. Position 1.1 (a pending
+    // split note, say) was at 1.1 s before the change and stays there after the next call.
+    const seq = new TaalSequencer(four(), 60, 0);
+    seq.advance(1.25);
+    seq.setTempo(120, 1.25);
+    seq.advance(1.3);
+    expect(seq.timeAt(1.1)).toBeCloseTo(1.1, 9);
+    expect(seq.timeAt(2)).toBeCloseTo(1.625, 9);
+  });
+
+  it('replaces a tempo change set to start later when another comes before it', () => {
+    // At 1.4 s (last beat at 1 s) a change to 600 is set for 1.5 s; then, still at 1.4 s, back to
+    // 60. The first never took effect, so position 1.4 stays at 1.4 s and beat 2 at 2 s.
+    const seq = new TaalSequencer(four(), 60, 0);
+    const beat = seq.advance(1.4).beats[1]!;
+    seq.setTempo(600, 1.5);
+    expect(seq.timeAt(2)).toBeCloseTo(1.55, 9);
+    expect(beat.duration).toBeCloseTo(0.55, 9);
+    seq.setTempo(60, 1.4);
+    expect(seq.timeAt(1.4)).toBeCloseTo(1.4, 9);
+    expect(seq.timeAt(2)).toBeCloseTo(2, 9);
+    // The matra in progress (beat 1, from 1 s) lasts its full second again.
+    expect(beat.duration).toBeCloseTo(1, 9);
+    // And to a third tempo, from 1.4 s.
+    seq.setTempo(120, 1.4);
+    expect(seq.timeAt(2)).toBeCloseTo(1.7, 9);
+  });
+
+  it('steps down toward a slower target, and never past it', () => {
+    const seq = new TaalSequencer(four(), 100, 0);
+    seq.setRamp({ step: 30, everyCycles: 1, target: 50 });
+    const { beats } = collect(seq, 40, 0.05);
+    expect(beats.filter((b) => b.matra === 0).map((b) => b.tempo).slice(0, 4)).toEqual([100, 70, 50, 50]);
+  });
+
+  it('lands on the same times however the scheduling windows fall', () => {
+    const a = new TaalSequencer(four(), 60, 0);
+    const b = new TaalSequencer(four(), 60, 0);
+    a.setRamp({ step: 7, everyCycles: 1, target: 200 });
+    b.setRamp({ step: 7, everyCycles: 1, target: 200 });
+    const ta = collect(a, 20, 0.013).strokes.map((x) => x.time);
+    const tb = collect(b, 20, 0.29).strokes.map((x) => x.time);
+    const n = Math.min(ta.length, tb.length);
+    expect(n).toBeGreaterThan(20);
+    for (let i = 0; i < n; i++) expect(ta[i]).toBeCloseTo(tb[i]!, 9);
+  });
+
+  it('stops when cleared, and counts afresh when set again', () => {
+    const seq = new TaalSequencer(four(), 60, 0);
+    seq.setRamp({ step: 10, everyCycles: 1, target: 200 });
+    collect(seq, 4.5);
+    expect(seq.currentTempo).toBe(70);
+    seq.setRamp(null);
+    collect(seq, 20);
+    expect(seq.currentTempo).toBe(70);
+    expect(seq.ramping).toBe(false);
   });
 });
 

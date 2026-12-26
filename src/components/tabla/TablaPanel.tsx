@@ -1,6 +1,6 @@
-import { engine, engineState, tabla } from '../../app/engine';
+import { chooseTablaTempo, engine, engineState, tabla } from '../../app/engine';
 import { DEFAULT_THEKA_ID, THEKAS, THEKA_GROUPS, thekaById } from '../../music/tabla/catalog';
-import { BAYAN_TUNE_LIMIT, TEEP_FORCED_BELOW_MIDI, teepActive, teepAvailable, tablaPitch, type TablaConfig } from '../../music/tabla/config';
+import { BAYAN_TUNE_LIMIT, TEEP_FORCED_BELOW_MIDI, bayanBendCents, teepActive, teepAvailable, tablaPitch, type TablaConfig } from '../../music/tabla/config';
 import { layaFor } from '../../music/tabla/tempo';
 import { noteLabel } from '../../music/tuning/pitch';
 import { reducedMotion } from '../../services/motion';
@@ -8,6 +8,8 @@ import { findTheka, settings, updateSettings, userThekas } from '../../state/sto
 import { Slider } from '../Slider';
 import { Switch } from '../Switch';
 import { BeatDisplay } from './BeatDisplay';
+import { LehraControl } from './LehraControl';
+import { PracticePanel } from './PracticePanel';
 import { TempoControl } from './TempoControl';
 
 type TablaSettings = TablaConfig & { mix: { volume: number; muted: boolean } };
@@ -97,7 +99,8 @@ export function TablaPanel() {
         </select>
         <p class="theka-info">
           <span>
-            {theka.taal} · {theka.parsed.matras.length} matras ({theka.parsed.vibhags.map((v) => v.matras.length).join('+')})
+            {theka.taal} · {theka.parsed.matras.length} {theka.tradition === 'carnatic' ? 'aksharas' : 'matras'} ({theka.parsed.vibhags.map((v) => v.matras.length).join('+')})
+            {theka.tradition === 'carnatic' && ' · mridangam'}
           </span>
           {theka.number === '' ? (
             <span class="tag tag--own">My theka</span>
@@ -109,7 +112,7 @@ export function TablaPanel() {
         </p>
         {theka.note && theka.number !== '' && <p class="note">{theka.note}</p>}
         <div class="actions">
-          <button type="button" class="btn btn--small" onClick={() => update(() => ({ tempo: theka.defaultTempo }))}>
+          <button type="button" class="btn btn--small" onClick={() => chooseTablaTempo(theka.defaultTempo)}>
             Use suggested tempo ({theka.defaultTempo})
           </button>
           <a class="btn btn--small" href="#thekas">
@@ -133,8 +136,18 @@ export function TablaPanel() {
         tempo={t.tempo}
         thresholds={t.layaThresholds}
         matras={theka.parsed.matras.length}
-        onChange={(tempo) => update(() => ({ tempo }))}
+        onChange={chooseTablaTempo}
       />
+
+      <PracticePanel
+        tempo={t.tempo}
+        ramp={t.ramp}
+        countIn={t.countIn}
+        onRamp={(ramp) => update(() => ({ ramp }))}
+        onCountIn={(countIn) => update(() => ({ countIn }))}
+      />
+
+      <LehraControl matras={theka.parsed.matras.length} lehra={t.lehra} onChange={(lehra) => update(() => ({ lehra }))} />
 
       <Slider
         label="Tabla volume"
@@ -156,6 +169,15 @@ export function TablaPanel() {
             max={BAYAN_TUNE_LIMIT}
             onChange={(bayanTune) => update(() => ({ bayanTune: Math.round(bayanTune) }))}
             format={(v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} st · ${bayanHz.toFixed(0)} Hz`}
+          />
+          <Slider
+            label="Bayan glide (Ge)"
+            value={t.bayanGlide}
+            min={0}
+            max={100}
+            buttonStep={10}
+            onChange={(bayanGlide) => update(() => ({ bayanGlide: Math.round(bayanGlide) }))}
+            format={(v) => (v === 0 ? 'none' : `up ${Math.round(bayanBendCents(v))}¢`)}
           />
           <Switch
             label="Teep (tabla an octave higher)"

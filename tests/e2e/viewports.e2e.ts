@@ -23,6 +23,7 @@ const SCREENS: [string, string][] = [
   ['studio', ''],
   ['settings', '#settings'],
   ['my thekas', '#thekas'],
+  ['practice', '#practice'],
 ];
 
 let browser: Browser;
