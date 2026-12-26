@@ -670,6 +670,92 @@ describe('TablaInstrument', () => {
   });
 });
 
+describe('mridangam', () => {
+  /** A renderer that records which strokes it was asked for. */
+  function recording() {
+    const inner = inlineStrokeRenderer();
+    const asked: string[] = [];
+    const renderer: StrokeRenderer = {
+      render: (items) => {
+        asked.push(...items.map((i) => i.stroke));
+        return inner.render(items);
+      },
+      dispose: () => inner.dispose(),
+    };
+    return { renderer, asked };
+  }
+
+  it('renders the strokes of both drums, and plays a Carnatic tala on the mridangam', async () => {
+    const { renderer, asked } = recording();
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 }, thekaById('c01')!.parsed, renderer);
+    expect(new Set(asked)).toEqual(new Set(['na', 'tin', 'tun', 'te', 'ra', 'ge', 'ka', 'nam', 'din', 'chapu', 'ki', 'thom', 'tha']));
+    inst.start(0);
+    run(2.1);
+    // Adi: Tha Dhi Thom Nam on matras 0–3, one stroke each.
+    expect(ctx.sources.slice(0, 4).map((s) => s.startedAt)).toEqual([0, 0.5, 1, 1.5]);
+    const buses = ctx.sources.slice(0, 4).map(busOf);
+    expect(buses[2]).not.toBe(buses[0]); // Thom on the left head
+    expect(buses[1]).toBe(buses[0]);
+  });
+
+  /** Every beat of the given tradition sounded: a source started at its time. */
+  function allSounded(ctx: FakeAudioContext, inst: TablaInstrument, tradition: string): number {
+    const beats = inst.recentBeats().filter((b) => b.theka.tradition === tradition && b.bols[0] !== 'S');
+    for (const b of beats) expect(ctx.sources.some((src) => Math.abs(src.startedAt! - b.time) < 1e-9)).toBe(true);
+    return beats.length;
+  }
+
+  it('switches between the tabla and the mridangam while playing, with no silent beats', async () => {
+    const { renderer, asked } = recording();
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 }, thekaById('t60')!.parsed, renderer);
+    inst.start(0);
+    run(1);
+    const rendered = asked.length;
+    inst.setTheka(thekaById('c01')!.parsed);
+    // Nothing more to render: the switch happens at the next sam, as for any theka.
+    expect(asked).toHaveLength(rendered);
+    run(4);
+    expect(inst.recentBeats().at(-1)!.theka.tradition).toBe('carnatic');
+    expect(allSounded(ctx, inst, 'carnatic')).toBeGreaterThan(2);
+    inst.setTheka(thekaById('t60')!.parsed);
+    run(4);
+    expect(inst.recentBeats().at(-1)!.theka.tradition).toBe('hindustani');
+    expect(allSounded(ctx, inst, 'hindustani')).toBeGreaterThan(2);
+  });
+
+  it('plays a Carnatic tala from its first beat when chosen while stopped', async () => {
+    // Hindustani, Carnatic and back while stopped, then start on a tala: the bank never lost a
+    // drum, so every beat sounds from the first.
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 }, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(1);
+    inst.stop(ctx.currentTime);
+    inst.setTheka(thekaById('c01')!.parsed);
+    inst.setTheka(thekaById('t60')!.parsed);
+    inst.setTheka(thekaById('c04')!.parsed);
+    const from = ctx.sources.length;
+    const when = ctx.currentTime + 0.1;
+    inst.start(when);
+    run(2);
+    expect(ctx.sources[from]!.startedAt).toBeCloseTo(when, 9);
+    expect(allSounded(ctx, inst, 'carnatic')).toBeGreaterThan(2);
+  });
+
+  it('counts in on the mridangam for a Carnatic tala, on the tabla otherwise', async () => {
+    for (const [id, stroke] of [['c01', 'ki'], ['t60', 'te']] as const) {
+      const { renderer, asked } = recording();
+      const { ctx, inst } = await setup({ tempo: 60, variation: 0, countIn: 2 }, thekaById(id)!.parsed, renderer);
+      void asked;
+      inst.start(0);
+      // The two count-in clicks are the first sources, a second apart, from the closed stroke.
+      const clicks = ctx.sources.slice(0, 2);
+      expect(clicks.map((s) => s.startedAt)).toEqual([0, 1]);
+      const bank = (inst as unknown as { bank: Map<string, { buffer: unknown }[]> }).bank;
+      expect(bank.get(stroke)!.map((x) => x.buffer)).toContain(clicks[0]!.buffer);
+    }
+  });
+});
+
 describe('lehra', () => {
   const lehra = (id: string, volume = 60) => ({ lehra: { id, volume } });
 

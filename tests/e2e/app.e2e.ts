@@ -193,6 +193,36 @@ describe('tuning and screen', () => {
   });
 });
 
+describe('Carnatic talas', () => {
+  it('plays Adi tala on the mridangam and shows its angas and hand gestures', async () => {
+    const { page, errors } = await openApp(browser, PHONE);
+    await page.locator('#theka-select').selectOption({ value: 'c01' });
+    await expect.poll(() => page.locator('.theka-info').first().textContent()).toContain('8 aksharas (4+2+2) · mridangam');
+    await expect.poll(() => page.locator('.vibhag__marker--anga').allTextContents()).toEqual(['Sam · Laghu (4)', 'Drutam', 'Drutam']);
+    expect(await page.locator('.matra__kriya .visually-hidden').allTextContents()).toEqual([
+      'clap',
+      'little finger',
+      'ring finger',
+      'middle finger',
+      'clap',
+      'wave',
+      'clap',
+      'wave',
+    ]);
+    await page.getByRole('button', { name: 'Play tabla' }).click();
+    await page.getByRole('button', { name: 'Stop tabla' }).waitFor({ timeout: 20_000 });
+    expect(await outputLevel(page)).toBeGreaterThan(-40);
+    await page.getByRole('button', { name: 'Stop tabla' }).click();
+    await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/carnatic.png` : undefined });
+    // A tala can't seed one of your own thekas (they play on the tabla): the screen says so.
+    await page.goto(page.url().split('#')[0] + '#thekas');
+    await expect.poll(() => page.getByText("a Carnatic tala can't be used as a starting point yet").count()).toBe(1);
+    expect(await page.getByRole('button', { name: /^Start from/ }).count()).toBe(0);
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+});
+
 describe('lehra', () => {
   it('plays a practice melody with a theka of the same length, even with the drums silent', async () => {
     const { page, errors } = await openApp(browser, PHONE);

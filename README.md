@@ -24,7 +24,8 @@ what's next is tracked here, honestly:
 | Practice tools: gradual tempo increase at sam (step, every how many cycles, up to a target), tap tempo, and a count-in before the theka starts | ✅ Working |
 | Practice timer and log: a session clock in the top bar, a goal per session, the week and streak, export to CSV; and foot pedal support for Bluetooth page-turner pedals | ✅ Working |
 | Lehra: an original practice melody (Yaman, Bhupali, Bhairav) for 6, 7, 8, 10, 12, 14 and 16 matras, in the chosen tuning | ✅ Working |
-| Carnatic talas, richer theka editing, sharing by link | Planned |
+| Carnatic talas on a synthesized mridangam: Adi, Rupaka, Misra and Khanda Chapu, Tisra Triputa, Khanda Ata, Misra Jhampa and more, with angas and hand gestures shown ([sources](docs/TAALS.md#carnatic-talas)) | ✅ Working |
+| Richer theka editing, sharing by link | Planned |
 
 ## Install it on your phone or tablet
 

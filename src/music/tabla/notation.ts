@@ -12,7 +12,7 @@
  * - A bol may end in `^` (accented) or `_` (soft): `Dha^`, `Ge_`.
  */
 
-import { isKnownBol, normalizeBol } from './bols';
+import { isKnownBol, normalizeBol, type Tradition } from './bols';
 
 export type VibhagMarker = 'X' | '0' | `${number}`;
 
@@ -41,6 +41,8 @@ export interface ParsedTheka {
   matras: Matra[];
   /** Index of the first matra of each vibhag. */
   vibhagStarts: number[];
+  /** Whose syllables these are: tabla bols, or mridangam sollukattu. */
+  tradition: Tradition;
 }
 
 export class NotationError extends Error {
@@ -61,7 +63,7 @@ export function isVibhagMarker(v: unknown): v is VibhagMarker {
 }
 
 /** Splits one matra word ("TiRaKiTa", "S-Dha", "Dha^") into its bols. */
-export function parseMatra(word: string): Matra {
+export function parseMatra(word: string, tradition: Tradition = 'hindustani'): Matra {
   const bols: NotatedBol[] = [];
   for (const part of word.split('-')) {
     if (part === '') {
@@ -80,8 +82,8 @@ export function parseMatra(word: string): Matra {
         bols.push({ bol: null, emphasis: 'normal' });
         continue;
       }
-      if (!isKnownBol(name)) throw new NotationError(`Unknown bol "${name}" in "${word}"`);
-      bols.push({ bol: normalizeBol(name), emphasis: mark });
+      if (!isKnownBol(name, tradition)) throw new NotationError(`Unknown ${tradition === 'carnatic' ? 'syllable' : 'bol'} "${name}" in "${word}"`);
+      bols.push({ bol: normalizeBol(name, tradition), emphasis: mark });
     }
   }
   // "-" alone splits into two empty parts; count it as one rest.
@@ -94,7 +96,7 @@ export function parseMatra(word: string): Matra {
  * Parses a theka. `markers` gives the marker of each vibhag, in order (X for sam, 0 for khali,
  * numbers for talis). Throws NotationError with a readable message on any problem.
  */
-export function parseTheka(notation: string, markers: readonly string[]): ParsedTheka {
+export function parseTheka(notation: string, markers: readonly string[], tradition: Tradition = 'hindustani'): ParsedTheka {
   const sections = notation.split('|').map((s) => s.trim());
   if (sections.some((s) => s === '')) throw new NotationError('Every vibhag needs at least one matra');
   if (sections.length !== markers.length) {
@@ -103,7 +105,7 @@ export function parseTheka(notation: string, markers: readonly string[]): Parsed
   const vibhags: Vibhag[] = sections.map((s, i) => {
     const marker = markers[i]!;
     if (!isVibhagMarker(marker)) throw new NotationError(`"${marker}" isn't a vibhag marker (X, 0 or a number)`);
-    return { marker, matras: s.split(/\s+/).map(parseMatra) };
+    return { marker, matras: s.split(/\s+/).map((w) => parseMatra(w, tradition)) };
   });
   // Sam is always the first matra. It is marked X, or 0 where sam falls on a khali (Rupak).
   if (vibhags[0]!.marker !== 'X' && vibhags[0]!.marker !== '0') throw new NotationError('The first vibhag must be sam (X, or 0 when sam is khali)');
@@ -117,7 +119,7 @@ export function parseTheka(notation: string, markers: readonly string[]): Parsed
     vibhagStarts.push(at);
     at += v.matras.length;
   }
-  return { vibhags, matras, vibhagStarts };
+  return { vibhags, matras, vibhagStarts, tradition };
 }
 
 /** Writes a parsed theka back as notation (canonical spelling). */

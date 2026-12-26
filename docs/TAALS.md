@@ -1,6 +1,6 @@
 # The theka library
 
-SurSangat's tabla has 60 built-in thekas, numbered as on the reference device so players who
+SurSangat's tabla has 60 built-in thekas (and 11 Carnatic talas, played on a mridangam voice: see the end of this page), numbered as on the reference device so players who
 know it can find their way: 00–16, 20–25, 30–33, 40–47, 50–59 and 60–74. The device's manual
 lists only names and numbers, not bols or matra counts, so each entry here had to be filled in.
 
@@ -102,3 +102,39 @@ open `Tin` and rim `Na` they are on their own.
 | 72 | Dadra 1 | Dadra | 6 (3+3) | X 0 | Traditional |  |
 | 73 | Dadra 2 | Dadra | 6 (3+3) | X 0 | Practice |  |
 | 74 | Dadra 3 | Dadra | 6 (3+3) | X 0 | Practice |  |
+
+## Carnatic talas
+
+The 11 Carnatic talas (numbered C01–C11) play on a synthesized mridangam rather than the tabla.
+A Carnatic tala is a counting structure, not a fixed drum part, so the structure and the drum
+pattern have separate sources:
+
+- **Structure (standard).** Each tala is built from its angas, as in the Suladi sapta tala
+  system: a **laghu** (a clap and finger counts; its length is the jati: tisra 3, chatusra 4,
+  khanda 5, misra 7), a **drutam** (a clap and a wave, 2 aksharas) and an **anudrutam** (one
+  clap). Adi tala is chatusra jati triputa (laghu of 4, drutam, drutam: 8 aksharas). The chapu
+  talas (Misra 3+2+2, Khanda 2+3) are counted in groups. The beat display shows the gesture
+  for each akshara: ✋ clap, finger numbers from the little finger, and ↺ wave.
+- **Pattern (practice).** There is no traditional fixed theka to copy: a mridangam player
+  improvises within the tala. Each pattern here is an **original practice pattern** that spells
+  the angas with the standard counting syllables: Ta Ki Ta (3), Tha Dhi Thom Nam or Ta Ka Dhi Mi
+  (4), Ta Dhi Ki Na Thom (5), Ta Ki Ta Ta Ka Dhi Mi (7), Ta Ka (2). The app labels them
+  "Practice pattern".
+- **Rupaka** is counted here as in the sapta tala system (drutam then laghu of 4, 6 aksharas).
+  In concerts it is often counted in 3, which is the same cycle at half the count.
+
+How each syllable is played on the mridangam is in `src/music/tabla/bols.ts` (`SOLLU`).
+
+| No. | Name | Tala | Aksharas | Angas | Source | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| C01 | Adi | Adi tala | 8 (4+2+2) | I4 O O | Practice |  |
+| C02 | Adi 2 | Adi tala | 8 (4+2+2) | I4 O O | Practice | Two syllables per akshara. |
+| C03 | Rupaka | Rupaka tala | 6 (2+4) | O I4 | Practice | Counted as drutam and laghu (2+4). |
+| C04 | Misra Chapu | Misra chapu | 7 (3+2+2) | C3 C2 C2 | Practice | Counted 3+2+2. |
+| C05 | Khanda Chapu | Khanda chapu | 5 (2+3) | C2 C3 | Practice | Counted 2+3. |
+| C06 | Tisra Triputa | Tisra jati triputa | 7 (3+2+2) | I3 O O | Practice |  |
+| C07 | Khanda Ata | Khanda jati ata | 14 (5+5+2+2) | I5 I5 O O | Practice |  |
+| C08 | Misra Jhampa | Misra jati jhampa | 10 (7+1+2) | I7 U O | Practice |  |
+| C09 | Chatusra Matya | Chatusra jati matya | 10 (4+2+4) | I4 O I4 | Practice |  |
+| C10 | Chatusra Dhruva | Chatusra jati dhruva | 14 (4+2+4+4) | I4 O I4 I4 | Practice |  |
+| C11 | Chatusra Eka | Chatusra jati eka | 4 (4) | I4 | Practice |  |

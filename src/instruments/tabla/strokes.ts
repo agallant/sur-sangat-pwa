@@ -199,6 +199,117 @@ const MODELS: Record<StrokeKind, StrokeModel> = {
     contact: 0.002,
     split: 0,
   },
+  // Mridangam. The right head's black spot (soru) loads it like the tabla's syahi, so its first
+  // modes are harmonic too; it is a little drier and woodier than the dayan, with a stronger
+  // contact click from the jackfruit-wood shell. The left head is loaded with wet paste on the
+  // inside: a dull, quickly fading boom with no pitch glide.
+  nam: {
+    modes: [
+      { ratio: 1, amp: 0.4, tau: 0.2 },
+      { ratio: 2, amp: 0.85, tau: 0.42 },
+      { ratio: 3, amp: 0.7, tau: 0.34 },
+      { ratio: 4, amp: 0.4, tau: 0.22 },
+      { ratio: 5, amp: 0.22, tau: 0.14 },
+      ...DAYAN_UPPER.map((m) => ({ ...m, amp: m.amp * 1.2, tau: m.tau * 0.8 })),
+    ],
+    duration: 1.5,
+    glideCents: 8,
+    glideTau: 0.015,
+    noise: 0.45,
+    noiseHz: 5200,
+    noiseTau: 0.005,
+    peak: 0.78,
+    contact: 0.0009,
+    split: 0.0015,
+  },
+  din: {
+    modes: [
+      { ratio: 1, amp: 1, tau: 0.5 },
+      { ratio: 2, amp: 0.42, tau: 0.34 },
+      { ratio: 3, amp: 0.3, tau: 0.24 },
+      { ratio: 4, amp: 0.16, tau: 0.16 },
+      { ratio: 5, amp: 0.08, tau: 0.1 },
+      ...DAYAN_UPPER.map((m) => ({ ...m, amp: m.amp * 0.5 })),
+    ],
+    duration: 1.7,
+    glideCents: 10,
+    glideTau: 0.02,
+    noise: 0.3,
+    noiseHz: 3000,
+    noiseTau: 0.005,
+    peak: 0.74,
+    contact: 0.0018,
+    split: 0.002,
+  },
+  chapu: {
+    modes: [
+      { ratio: 1, amp: 0.25, tau: 0.3 },
+      { ratio: 2, amp: 0.5, tau: 0.6 },
+      { ratio: 3, amp: 0.95, tau: 0.85 },
+      { ratio: 4, amp: 0.6, tau: 0.55 },
+      { ratio: 5, amp: 0.35, tau: 0.35 },
+      ...DAYAN_UPPER.map((m) => ({ ...m, amp: m.amp * 0.8 })),
+    ],
+    duration: 2.4,
+    glideCents: 6,
+    glideTau: 0.015,
+    noise: 0.28,
+    noiseHz: 7000,
+    noiseTau: 0.003,
+    peak: 0.7,
+    contact: 0.0007,
+    split: 0.0012,
+  },
+  ki: {
+    modes: [
+      { ratio: 1, amp: 0.6, tau: 0.03 },
+      { ratio: 2, amp: 0.45, tau: 0.024 },
+      { ratio: 3.1, amp: 0.3, tau: 0.016 },
+      { ratio: 4.4, amp: 0.18, tau: 0.011 },
+    ],
+    duration: 0.22,
+    glideCents: 25,
+    glideTau: 0.008,
+    noise: 0.7,
+    noiseHz: 3400,
+    noiseTau: 0.01,
+    peak: 0.6,
+    contact: 0.0012,
+    split: 0,
+  },
+  thom: {
+    modes: [
+      { ratio: 1, amp: 1, tau: 0.32 },
+      { ratio: 1.59, amp: 0.4, tau: 0.16 },
+      { ratio: 2.14, amp: 0.26, tau: 0.11 },
+      { ratio: 2.65, amp: 0.14, tau: 0.08 },
+    ],
+    duration: 1,
+    glideCents: 15,
+    glideTau: 0.04,
+    noise: 0.4,
+    noiseHz: 700,
+    noiseTau: 0.012,
+    peak: 0.92,
+    contact: 0.005,
+    split: 0,
+  },
+  tha: {
+    modes: [
+      { ratio: 1, amp: 0.5, tau: 0.035 },
+      { ratio: 2.2, amp: 0.3, tau: 0.024 },
+      { ratio: 3.5, amp: 0.14, tau: 0.016 },
+    ],
+    duration: 0.25,
+    glideCents: 30,
+    glideTau: 0.01,
+    noise: 1,
+    noiseHz: 1200,
+    noiseTau: 0.022,
+    peak: 0.62,
+    contact: 0.0025,
+    split: 0,
+  },
 };
 
 const BLOCK = 64;
@@ -237,9 +348,11 @@ export function strokeDuration(stroke: StrokeKind): number {
   return MODELS[stroke].duration;
 }
 
+const RINGING = new Set<StrokeKind>(['na', 'tin', 'tun', 'ge', 'nam', 'din', 'chapu', 'thom']);
+
 /** True for strokes whose drum keeps ringing (so the next stroke must damp it). */
 export function isRinging(stroke: StrokeKind): boolean {
-  return stroke === 'na' || stroke === 'tin' || stroke === 'tun' || stroke === 'ge';
+  return RINGING.has(stroke);
 }
 
 /** Renders one stroke in one go (in the worker, and in tests). */

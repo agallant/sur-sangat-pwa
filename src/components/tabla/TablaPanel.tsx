@@ -99,7 +99,8 @@ export function TablaPanel() {
         </select>
         <p class="theka-info">
           <span>
-            {theka.taal} · {theka.parsed.matras.length} matras ({theka.parsed.vibhags.map((v) => v.matras.length).join('+')})
+            {theka.taal} · {theka.parsed.matras.length} {theka.tradition === 'carnatic' ? 'aksharas' : 'matras'} ({theka.parsed.vibhags.map((v) => v.matras.length).join('+')})
+            {theka.tradition === 'carnatic' && ' · mridangam'}
           </span>
           {theka.number === '' ? (
             <span class="tag tag--own">My theka</span>

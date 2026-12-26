@@ -11,6 +11,8 @@
  */
 
 import { parseTheka, type ParsedTheka } from './notation';
+import type { Tradition } from './bols';
+import { angaMarkers, parseAngas } from './carnatic';
 
 export type Provenance = 'traditional' | 'practice';
 
@@ -30,6 +32,9 @@ export interface ThekaSpec {
   /** A comfortable starting tempo, in matras per minute. */
   defaultTempo: number;
   note?: string;
+  /** Carnatic talas: played on the mridangam, counted by angas ("I4 O O"). */
+  tradition?: Tradition;
+  angas?: string;
 }
 
 export interface Theka extends ThekaSpec {
@@ -130,11 +135,49 @@ export const THEKA_SPECS: readonly ThekaSpec[] = [
   entry('74', 'Dadra 3', 'Dadra', 'DhaGe NaDhi Na | TaKe NaTi Na', 'X 0', 'practice', 120),
 ];
 
-function build(spec: ThekaSpec): Theka {
-  return { ...spec, parsed: parseTheka(spec.notation, spec.markers) };
+const CARNATIC_NOTE =
+  'Carnatic music has no fixed theka; the mridangam improvises within the tala. This practice pattern spells each anga with the standard counting syllables.';
+
+function tala(number: string, name: string, taal: string, angas: string, notation: string, defaultTempo: number, note?: string): ThekaSpec {
+  return {
+    id: `c${number}`,
+    number: `C${number}`,
+    name,
+    taal,
+    notation,
+    markers: angaMarkers(parseAngas(angas)),
+    provenance: 'practice',
+    defaultTempo,
+    note: [CARNATIC_NOTE, note].filter(Boolean).join(' '),
+    tradition: 'carnatic',
+    angas,
+  };
 }
 
-export const THEKAS: readonly Theka[] = THEKA_SPECS.map(build);
+/**
+ * Carnatic talas. The anga structures are the standard ones (Adi is chatusra jati triputa:
+ * a laghu of four and two drutams; Rupaka is counted here as drutam and laghu of four, as it is
+ * in the sapta tala system). The patterns are practice patterns: see `CARNATIC_NOTE`.
+ */
+export const TALA_SPECS: readonly ThekaSpec[] = [
+  tala('01', 'Adi', 'Adi tala', 'I4 O O', 'Tha^ Dhi Thom Nam | Ta Ka | Dhi Mi', 90),
+  tala('02', 'Adi 2', 'Adi tala', 'I4 O O', 'Tha^Dhi ThomNam ThaDhi ThomNam | TaKa DhiMi | TaKa JhamNam', 70, 'Two syllables per akshara.'),
+  tala('03', 'Rupaka', 'Rupaka tala', 'O I4', 'Tha^ Ka | Tha Dhi Thom Nam', 100, 'Counted as drutam and laghu (2+4).'),
+  tala('04', 'Misra Chapu', 'Misra chapu', 'C3 C2 C2', 'Ta^ Ki Ta | Ta Ka | Dhi Mi', 120, 'Counted 3+2+2.'),
+  tala('05', 'Khanda Chapu', 'Khanda chapu', 'C2 C3', 'Ta^ Ka | Ta Ki Ta', 140, 'Counted 2+3.'),
+  tala('06', 'Tisra Triputa', 'Tisra jati triputa', 'I3 O O', 'Ta^ Ki Ta | Ta Ka | Dhi Mi', 110),
+  tala('07', 'Khanda Ata', 'Khanda jati ata', 'I5 I5 O O', 'Ta^ Dhi Ki Na Thom | Ta Dhi Ki Na Thom | Ta Ka | Dhi Mi', 100),
+  tala('08', 'Misra Jhampa', 'Misra jati jhampa', 'I7 U O', 'Ta^ Ki Ta Ta Ka Dhi Mi | Thom | Ta Ka', 110),
+  tala('09', 'Chatusra Matya', 'Chatusra jati matya', 'I4 O I4', 'Tha^ Dhi Thom Nam | Ta Ka | Ta Ka Dhi Mi', 100),
+  tala('10', 'Chatusra Dhruva', 'Chatusra jati dhruva', 'I4 O I4 I4', 'Tha^ Dhi Thom Nam | Ta Ka | Ta Ka Dhi Mi | Tha Dhi Thom Nam', 100),
+  tala('11', 'Chatusra Eka', 'Chatusra jati eka', 'I4', 'Tha^ Dhi Thom Nam', 120),
+];
+
+function build(spec: ThekaSpec): Theka {
+  return { ...spec, parsed: parseTheka(spec.notation, spec.markers, spec.tradition) };
+}
+
+export const THEKAS: readonly Theka[] = [...THEKA_SPECS, ...TALA_SPECS].map(build);
 
 const BY_ID = new Map(THEKAS.map((t) => [t.id, t]));
 
@@ -152,6 +195,7 @@ export const THEKA_GROUPS: readonly { label: string; ids: string[] }[] = [
   { label: '10 matras', ids: THEKAS.filter((t) => +t.number >= 40 && +t.number <= 47).map((t) => t.id) },
   { label: '9 to 15 matras', ids: THEKAS.filter((t) => +t.number >= 50 && +t.number <= 59).map((t) => t.id) },
   { label: 'Light and folk', ids: THEKAS.filter((t) => +t.number >= 60).map((t) => t.id) },
+  { label: 'Carnatic talas (mridangam)', ids: THEKAS.filter((t) => t.tradition === 'carnatic').map((t) => t.id) },
 ];
 
 /** Builds a theka from a spec, e.g. a user's own (throws NotationError if it doesn't parse). */
