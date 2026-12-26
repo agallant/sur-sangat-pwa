@@ -1,6 +1,7 @@
 import { saHz, type Tuning } from '../tuning/pitch';
 import { swaraRatio } from '../tuning/intervals';
 import { DEFAULT_THEKA_ID } from './catalog';
+import { lehraById } from '../lehra/lehra';
 import { COUNT_IN_CHOICES, DEFAULT_LAYA_THRESHOLDS, DEFAULT_RAMP, clampTempo, sanitizeLayaThresholds, sanitizeRamp, type LayaThresholds, type RampSettings } from './tempo';
 
 /** Everything that shapes the tabla's playing (instrument volume and mute live in the mixer). */
@@ -29,6 +30,8 @@ export interface TablaConfig {
   ramp: RampSettings;
   /** Matras counted in (light dayan strokes) before sam when the tabla starts; 0 for none. */
   countIn: number;
+  /** Lehra played with the tabla ("off" for none) and its level, 0–100. */
+  lehra: { id: string; volume: number };
 }
 
 export const DEFAULT_TABLA: TablaConfig = {
@@ -44,6 +47,7 @@ export const DEFAULT_TABLA: TablaConfig = {
   showBols: true,
   ramp: { ...DEFAULT_RAMP },
   countIn: 0,
+  lehra: { id: 'off', volume: 60 },
 };
 
 export const BAYAN_TUNE_LIMIT = 7;
@@ -84,6 +88,15 @@ export function sanitizeTabla(input: unknown, knownTheka: (id: string) => boolea
     showBols: typeof o.showBols === 'boolean' ? o.showBols : d.showBols,
     ramp: sanitizeRamp(o.ramp),
     countIn: COUNT_IN_CHOICES.includes(o.countIn as number) ? (o.countIn as number) : d.countIn,
+    lehra: sanitizeLehra(o.lehra),
+  };
+}
+
+function sanitizeLehra(input: unknown): TablaConfig['lehra'] {
+  const o = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
+  return {
+    id: typeof o.id === 'string' && lehraById(o.id) ? o.id : 'off',
+    volume: num(o.volume, DEFAULT_TABLA.lehra.volume, 0, 100),
   };
 }
 

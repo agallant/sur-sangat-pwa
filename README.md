@@ -23,7 +23,8 @@ what's next is tracked here, honestly:
 | Synthesized sound, no recordings: adjustable bayan glide on Ge, shimmering dayan overtones, softer strokes darker, tanpura jawari swirl and pitch settle. No CC0 tabla recordings were found, so every sound is synthesized | ✅ Working |
 | Practice tools: gradual tempo increase at sam (step, every how many cycles, up to a target), tap tempo, and a count-in before the theka starts | ✅ Working |
 | Practice timer and log: a session clock in the top bar, a goal per session, the week and streak, export to CSV; and foot pedal support for Bluetooth page-turner pedals | ✅ Working |
-| Lehra loops, Carnatic talas, richer theka editing, sharing by link | Planned |
+| Lehra: an original practice melody (Yaman, Bhupali, Bhairav) for 6, 7, 8, 10, 12, 14 and 16 matras, in the chosen tuning | ✅ Working |
+| Carnatic talas, richer theka editing, sharing by link | Planned |
 
 ## Install it on your phone or tablet
 

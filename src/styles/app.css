@@ -1353,3 +1353,13 @@ kbd {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   text-align: center;
 }
+
+.lehra {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.lehra__notes {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  overflow-wrap: anywhere;
+}

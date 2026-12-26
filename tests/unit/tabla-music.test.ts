@@ -364,6 +364,65 @@ describe('tempo ramp', () => {
     expect(seq.ramping).toBe(false);
   });
 
+  it('gives the time of any beat position on the clock the strokes use, across tempo changes', () => {
+    // A ramp from 60 to 120 at the second sam (beat 4, at 4 s), then 120 to 60 at 4.5 s.
+    const seq = new TaalSequencer(four(), 60, 0);
+    seq.setRamp({ step: 60, everyCycles: 1, target: 120 });
+    const { beats } = seq.advance(4.1);
+    expect(beats.map((b) => b.position)).toEqual([0, 1, 2, 3, 4]);
+    // Before the step, positions keep the old tempo; after it, the new one.
+    expect(seq.timeAt(3.5)).toBeCloseTo(3.5, 9);
+    expect(seq.timeAt(5)).toBeCloseTo(4.5, 9);
+    seq.setTempo(60, 4.5);
+    // Position 5 is now at 4.5 s; later positions are a second apart, earlier ones half a second.
+    expect(seq.timeAt(4.5)).toBeCloseTo(4.25, 9);
+    expect(seq.timeAt(6)).toBeCloseTo(5.5, 9);
+    expect(seq.advance(5.6).beats.map((b) => b.time)).toEqual([expect.closeTo(4.5, 9), expect.closeTo(5.5, 9)]);
+  });
+
+  it('keeps that clock true for every matra handed out in one call, across several ramp steps', () => {
+    // A cycle of 4 beats at 240 lasts a second; one late call reaches several sams, each with a
+    // ramp step. Every matra of the call keeps its time on the clock.
+    const seq = new TaalSequencer(four(), 240, 0);
+    seq.setRamp({ step: 20, everyCycles: 1, target: 300 });
+    const { beats } = seq.advance(3);
+    expect(new Set(beats.map((b) => b.tempo)).size).toBeGreaterThanOrEqual(3);
+    for (const b of beats) expect(seq.timeAt(b.position)).toBeCloseTo(b.time, 9);
+    // Earlier anchors are let go once no later call can ask about them.
+    seq.advance(6);
+    const { beats: later } = seq.advance(6.5);
+    for (const b of later) expect(seq.timeAt(b.position)).toBeCloseTo(b.time, 9);
+  });
+
+  it('keeps the anchor a later call can still ask about, across a manual change between calls', () => {
+    // Beat 1 at 1 s is the last handed out; at 1.25 s the tempo doubles. Position 1.1 (a pending
+    // split note, say) was at 1.1 s before the change and stays there after the next call.
+    const seq = new TaalSequencer(four(), 60, 0);
+    seq.advance(1.25);
+    seq.setTempo(120, 1.25);
+    seq.advance(1.3);
+    expect(seq.timeAt(1.1)).toBeCloseTo(1.1, 9);
+    expect(seq.timeAt(2)).toBeCloseTo(1.625, 9);
+  });
+
+  it('replaces a tempo change set to start later when another comes before it', () => {
+    // At 1.4 s (last beat at 1 s) a change to 600 is set for 1.5 s; then, still at 1.4 s, back to
+    // 60. The first never took effect, so position 1.4 stays at 1.4 s and beat 2 at 2 s.
+    const seq = new TaalSequencer(four(), 60, 0);
+    const beat = seq.advance(1.4).beats[1]!;
+    seq.setTempo(600, 1.5);
+    expect(seq.timeAt(2)).toBeCloseTo(1.55, 9);
+    expect(beat.duration).toBeCloseTo(0.55, 9);
+    seq.setTempo(60, 1.4);
+    expect(seq.timeAt(1.4)).toBeCloseTo(1.4, 9);
+    expect(seq.timeAt(2)).toBeCloseTo(2, 9);
+    // The matra in progress (beat 1, from 1 s) lasts its full second again.
+    expect(beat.duration).toBeCloseTo(1, 9);
+    // And to a third tempo, from 1.4 s.
+    seq.setTempo(120, 1.4);
+    expect(seq.timeAt(2)).toBeCloseTo(1.7, 9);
+  });
+
   it('steps down toward a slower target, and never past it', () => {
     const seq = new TaalSequencer(four(), 100, 0);
     seq.setRamp({ step: 30, everyCycles: 1, target: 50 });

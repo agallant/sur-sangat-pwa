@@ -124,6 +124,23 @@ export class FakeBufferSource extends FakeNode {
   }
 }
 
+export class FakeOscillator extends FakeNode {
+  type: OscillatorType = 'sine';
+  readonly frequency = new FakeAudioParam(440);
+  readonly detune = new FakeAudioParam(0);
+  startedAt: number | null = null;
+  stoppedAt: number | null = null;
+  onended: (() => void) | null = null;
+  start(when = 0) {
+    this.startedAt = when;
+    this.context.oscillators.push(this);
+  }
+  stop(when = 0) {
+    if (this.startedAt === null) throw new Error('InvalidStateError: stop() before start()');
+    this.stoppedAt = when;
+  }
+}
+
 export class FakeAudioContext {
   currentTime = 0;
   readonly sampleRate: number;
@@ -132,6 +149,7 @@ export class FakeAudioContext {
   outputLatency = 0.02;
   readonly destination = new FakeNode(this);
   readonly sources: FakeBufferSource[] = [];
+  readonly oscillators: FakeOscillator[] = [];
   private readonly listeners = new Map<string, (() => void)[]>();
   resumeCalls = 0;
 
@@ -184,6 +202,9 @@ export class FakeAudioContext {
   }
   createBufferSource() {
     return new FakeBufferSource(this);
+  }
+  createOscillator() {
+    return new FakeOscillator(this);
   }
   createBuffer(channels: number, length: number, sampleRate: number) {
     return new FakeBuffer(channels, length, sampleRate);
