@@ -405,6 +405,24 @@ describe('tempo ramp', () => {
     expect(seq.timeAt(2)).toBeCloseTo(1.625, 9);
   });
 
+  it('replaces a tempo change set to start later when another comes before it', () => {
+    // At 1.4 s (last beat at 1 s) a change to 600 is set for 1.5 s; then, still at 1.4 s, back to
+    // 60. The first never took effect, so position 1.4 stays at 1.4 s and beat 2 at 2 s.
+    const seq = new TaalSequencer(four(), 60, 0);
+    const beat = seq.advance(1.4).beats[1]!;
+    seq.setTempo(600, 1.5);
+    expect(seq.timeAt(2)).toBeCloseTo(1.55, 9);
+    expect(beat.duration).toBeCloseTo(0.55, 9);
+    seq.setTempo(60, 1.4);
+    expect(seq.timeAt(1.4)).toBeCloseTo(1.4, 9);
+    expect(seq.timeAt(2)).toBeCloseTo(2, 9);
+    // The matra in progress (beat 1, from 1 s) lasts its full second again.
+    expect(beat.duration).toBeCloseTo(1, 9);
+    // And to a third tempo, from 1.4 s.
+    seq.setTempo(120, 1.4);
+    expect(seq.timeAt(2)).toBeCloseTo(1.7, 9);
+  });
+
   it('steps down toward a slower target, and never past it', () => {
     const seq = new TaalSequencer(four(), 100, 0);
     seq.setRamp({ step: 30, everyCycles: 1, target: 50 });

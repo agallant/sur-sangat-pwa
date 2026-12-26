@@ -151,9 +151,19 @@ export class TaalSequencer {
   /** Changes the tempo from `now` on (strokes already scheduled keep their times). */
   setTempo(tempo: number, now: number): void {
     const next = clampTempo(tempo);
-    if (next === this.tempo) return;
     const t = Math.max(now, this.lastTime);
-    this.reanchor(t, this.positionAt(t), next);
+    // A change set to start later (after a note the caller had queued) that hasn't started by
+    // `t` is replaced: back to the clock in force before it, so no beat position is rewound.
+    let undone = false;
+    while (t < this.anchorTime && this.history.length > 0) {
+      const a = this.history.pop()!;
+      this.anchorTime = a.time;
+      this.anchorBeat = a.beat;
+      this.tempo = a.tempo;
+      undone = true;
+    }
+    if (next === this.tempo && !undone) return;
+    if (next !== this.tempo) this.reanchor(t, this.positionAt(t), next);
     // The matra in progress now ends at a different time: keep its duration true to that.
     const last = this.lastBeat;
     if (last && last.time + last.duration > t) {

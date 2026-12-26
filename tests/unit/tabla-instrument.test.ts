@@ -878,6 +878,24 @@ describe('lehra', () => {
     expect(next).toBeCloseTo(t + (2 - t) * 0.1, 9);
   });
 
+  it('does not rewind the beat when the melody is switched off after a change that waited for it', async () => {
+    // As above: at 1.4 s, 600 is set to start after Re (1.5 s). Then the melody is switched off
+    // (Re never starts) and the tempo set back to 60, all before the next pass: the next stroke
+    // stays at 2 s.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l8-yaman') };
+    const { ctx, inst, run } = await setup(config, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(1.4);
+    const before = ctx.sources.length;
+    inst.setConfig({ ...config, tempo: 600 });
+    const off = { ...config, tempo: 600, lehra: { id: 'off', volume: 60 } };
+    inst.setConfig(off);
+    inst.setConfig({ ...off, tempo: 60 });
+    run(0.7);
+    const next = Math.min(...ctx.sources.slice(before).map((s) => s.startedAt!));
+    expect(next).toBeCloseTo(2, 9);
+  });
+
   it('keeps an end the hidden-page window already reached, after the page is shown again', async () => {
     // Yaman · 8 on Keherwa 1 at 20 (3 s a matra): matra 1 is "N.,R", so Ni ends and Re starts at
     // 4.5 s, where no stroke falls; the next stroke is at 6 s. Hidden at about 3.1 s, the longer
