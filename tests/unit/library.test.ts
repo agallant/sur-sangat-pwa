@@ -80,6 +80,8 @@ describe('user thekas', () => {
   it('use one rule for editing, saving and loading: spacing never makes a theka too long', () => {
     const spaced = { ...myTheka, notation: 'Dha' + ' '.repeat(5200) + 'Na', markers: ['X'] };
     expect(userThekaProblem(spaced.notation, spaced.markers)).toBeNull();
+    // The ending too.
+    expect(userThekaProblem(myTheka.notation, myTheka.markers, { notation: 'Dha' + ' '.repeat(MAX_NOTATION_LENGTH + 10) + 'Na', every: 1 })).toBeNull();
     const t = sanitizeUserTheka(spaced);
     expect(isRejected(t)).toBe(false);
     expect((t as UserTheka).notation).toBe('Dha Na');

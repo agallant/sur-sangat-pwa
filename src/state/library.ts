@@ -109,10 +109,11 @@ export function normalizeNotation(notation: string): string {
 export function userThekaProblem(notation: string, markers: readonly string[], ending?: UserTheka['ending']): string | null {
   const n = normalizeNotation(notation);
   if (n.length > MAX_NOTATION_LENGTH) return `The bols are too long (at most ${MAX_NOTATION_LENGTH} characters)`;
-  if (ending && ending.notation.length > MAX_NOTATION_LENGTH) return `The ending is too long (at most ${MAX_NOTATION_LENGTH} characters)`;
+  const e = ending && normalizeNotation(ending.notation);
+  if (e && e.length > MAX_NOTATION_LENGTH) return `The ending is too long (at most ${MAX_NOTATION_LENGTH} characters)`;
   try {
     const parsed = parseTheka(n, [...markers]);
-    if (ending) parseEnding(normalizeNotation(ending.notation), ending.every, parsed.matras.length);
+    if (ending) parseEnding(e ?? '', ending.every, parsed.matras.length);
     return null;
   } catch (e) {
     return e instanceof NotationError ? e.message : 'The notation could not be read.';

@@ -50,7 +50,9 @@ function endingOf(d: Draft): UserTheka['ending'] {
 function insertAt(el: HTMLTextAreaElement | null, value: string, text: string, join: boolean): { value: string; caret: number } {
   const start = el?.selectionStart ?? value.length;
   const end = el?.selectionEnd ?? value.length;
-  const before = value.slice(0, start);
+  // A bol joined to the matra before the caret joins it across any spaces typed after it (not a
+  // line break, which the player put there to separate matras).
+  const before = join ? value.slice(0, start).replace(/[ \t]+$/, '') : value.slice(0, start);
   const after = value.slice(end);
   const pad = join || before === '' || /\s$/.test(before) ? '' : ' ';
   const tail = join || after === '' || /^\s/.test(after) ? '' : ' ';
@@ -75,13 +77,16 @@ function Editor({ draft, onDone }: { draft: Draft; onDone: (message: string) => 
   const insert = (text: string, join = joinNext.value) => {
     const el = notationRef.current;
     const r = insertAt(el, d.value.notation, text, join);
+    // Update the field and its caret now, not on a later frame: by then the player (or a quick
+    // second tap) may have moved to another field, and focus would be pulled back from it. Preact
+    // then finds the field already holds the new value and leaves the caret where it is.
+    if (el) {
+      el.value = r.value;
+      el.focus();
+      el.setSelectionRange(r.caret, r.caret);
+    }
     set({ notation: r.value });
     joinNext.value = false;
-    // Put the caret after the insertion once Preact has updated the field.
-    requestAnimationFrame(() => {
-      el?.focus();
-      el?.setSelectionRange(r.caret, r.caret);
-    });
   };
   return (
     <form
@@ -225,7 +230,7 @@ function Editor({ draft, onDone }: { draft: Draft; onDone: (message: string) => 
               onChange={(v) => set({ every: Number(v) })}
             />
             <p id="ending-help" class="note">
-              These matras replace the last ones of the cycle on every {d.value.every === 1 ? 'cycle' : `${d.value.every}th cycle`}, leading into
+              These matras replace the last ones of the cycle {d.value.every === 1 ? 'on every cycle' : `once every ${d.value.every} cycles`}, leading into
               sam, the way a player varies the approach to sam.
             </p>
           </>
