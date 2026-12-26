@@ -11,6 +11,7 @@ import { MAX_NAME_LENGTH, MAX_USER_THEKAS, normalizeNotation, userThekaProblem, 
 import { deleteUserTheka, findTheka, library, saveUserTheka, settings, updateSettings } from '../state/store';
 import { shareTheka } from '../state/share';
 import { SharePanel } from '../components/share/SharePanel';
+import { insertBol } from '../music/tabla/editing';
 
 interface Draft {
   id?: string;
@@ -43,23 +44,6 @@ function endingOf(d: Draft): UserTheka['ending'] {
   return d.endingOn ? { notation: d.ending, every: d.every } : undefined;
 }
 
-/**
- * Inserts `text` at the caret of a text field (replacing any selection), as one word: spaces are
- * added around it unless it joins a word (an accent mark, or a bol added to a matra with "+").
- */
-function insertAt(el: HTMLTextAreaElement | null, value: string, text: string, join: boolean): { value: string; caret: number } {
-  const start = el?.selectionStart ?? value.length;
-  const end = el?.selectionEnd ?? value.length;
-  // A bol joined to the matra before the caret joins it across any spaces typed after it (not a
-  // line break, which the player put there to separate matras).
-  const before = join ? value.slice(0, start).replace(/[ \t]+$/, '') : value.slice(0, start);
-  const after = value.slice(end);
-  const pad = join || before === '' || /\s$/.test(before) ? '' : ' ';
-  const tail = join || after === '' || /^\s/.test(after) ? '' : ' ';
-  const inserted = pad + text + tail;
-  return { value: before + inserted + after, caret: before.length + pad.length + text.length };
-}
-
 /** The same check saving and reloading use (userThekaProblem), plus the cycle for the summary. */
 function check(d: Draft): { parsed: ParsedTheka | null; error: string | null } {
   const markers = d.markers.trim().split(/\s+/);
@@ -76,7 +60,8 @@ function Editor({ draft, onDone }: { draft: Draft; onDone: (message: string) => 
   const joinNext = useSignal(false);
   const insert = (text: string, join = joinNext.value) => {
     const el = notationRef.current;
-    const r = insertAt(el, d.value.notation, text, join);
+    const value = d.value.notation;
+    const r = insertBol(value, el?.selectionStart ?? value.length, el?.selectionEnd ?? value.length, text, join);
     // Update the field and its caret now, not on a later frame: by then the player (or a quick
     // second tap) may have moved to another field, and focus would be pulled back from it. Preact
     // then finds the field already holds the new value and leaves the caret where it is.
