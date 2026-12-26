@@ -830,6 +830,21 @@ describe('lehra', () => {
     expect(re!.startedAt).toBe(1.5);
   });
 
+  it('cuts a held note at a switch to another theka of the same length, and starts again at its sam', async () => {
+    // As above, switching to another 16-matra theka with a ramp step at its sam: the melody
+    // starts again from Sa at the switch (3 s), and Ga does not hold over it.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ramp: { on: true, step: 60, every: 1, target: 120 }, ...lehra('l16-bhupali') };
+    const { ctx, inst, run } = await setup(config);
+    inst.start(0);
+    run(2.05);
+    inst.setTheka(thekaById('t01')!.parsed);
+    run(1.2);
+    const notes = ctx.oscillators.filter((o) => o.type === 'square');
+    expect(notes.map((o) => o.startedAt)).toEqual([0, 1, 2, 3]);
+    expect(notes[2]!.stoppedAt!).toBeLessThanOrEqual(3 + 0.25 + 1e-9);
+    expect(notes[3]!.frequency.value).toBeCloseTo(notes[0]!.frequency.value, 9);
+  });
+
   it('keeps that cut when the tempo slows before it', async () => {
     // As above, with the switch scheduled by 2.85 s; then down to 30, which would otherwise
     // stretch Ga's end (position 4) well past the switch at 3 s.

@@ -409,9 +409,10 @@ export class TablaInstrument implements Instrument {
     const l = lehraById(this.config.lehra.id);
     const fits = l !== undefined && l.matras === b.theka.matras.length;
     if (b.theka !== this.lehraTheka) {
-      // The theka switch is heard from this matra: a melody that doesn't fit it stops here, after
-      // the notes due before it (the end of the matra before) are scheduled.
-      if (this.lehraTheka && !fits) {
+      // The theka switch is heard from this matra, a sam: the melody stops here, after the notes
+      // due before it (the end of the matra before) are scheduled, and starts again from its own
+      // beginning if it fits the new theka. A note held across the switch is cut.
+      if (this.lehraTheka) {
         this.playLehra(b.time, now);
         this.dropLehra(b.time);
       }
