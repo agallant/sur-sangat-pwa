@@ -380,6 +380,31 @@ describe('tempo ramp', () => {
     expect(seq.advance(5.6).beats.map((b) => b.time)).toEqual([expect.closeTo(4.5, 9), expect.closeTo(5.5, 9)]);
   });
 
+  it('keeps that clock true for every matra handed out in one call, across several ramp steps', () => {
+    // A cycle of 4 beats at 240 lasts a second; one late call reaches several sams, each with a
+    // ramp step. Every matra of the call keeps its time on the clock.
+    const seq = new TaalSequencer(four(), 240, 0);
+    seq.setRamp({ step: 20, everyCycles: 1, target: 300 });
+    const { beats } = seq.advance(3);
+    expect(new Set(beats.map((b) => b.tempo)).size).toBeGreaterThanOrEqual(3);
+    for (const b of beats) expect(seq.timeAt(b.position)).toBeCloseTo(b.time, 9);
+    // Earlier anchors are let go once no later call can ask about them.
+    seq.advance(6);
+    const { beats: later } = seq.advance(6.5);
+    for (const b of later) expect(seq.timeAt(b.position)).toBeCloseTo(b.time, 9);
+  });
+
+  it('keeps the anchor a later call can still ask about, across a manual change between calls', () => {
+    // Beat 1 at 1 s is the last handed out; at 1.25 s the tempo doubles. Position 1.1 (a pending
+    // split note, say) was at 1.1 s before the change and stays there after the next call.
+    const seq = new TaalSequencer(four(), 60, 0);
+    seq.advance(1.25);
+    seq.setTempo(120, 1.25);
+    seq.advance(1.3);
+    expect(seq.timeAt(1.1)).toBeCloseTo(1.1, 9);
+    expect(seq.timeAt(2)).toBeCloseTo(1.625, 9);
+  });
+
   it('steps down toward a slower target, and never past it', () => {
     const seq = new TaalSequencer(four(), 100, 0);
     seq.setRamp({ step: 30, everyCycles: 1, target: 50 });

@@ -62,6 +62,8 @@ interface LehraVoice {
   end: number;
   /** Beat position where the note ends, so a tempo change can move its end; null once cut. */
   endPos: number | null;
+  /** When that beat position falls, as last timed. */
+  endAt: number;
 }
 
 /** Each oscillator of a lehra note, as a multiple of the note's pitch: type, pitch, level. */
@@ -154,6 +156,8 @@ export class TablaInstrument implements Instrument {
   private readonly tempoListeners = new Set<(tempo: number) => void>();
   /** Last tempo the sequencer was seen to reach, so each change is announced once. */
   private scheduledTempo = 0;
+  /** Everything before this time is scheduled. */
+  private scheduledUntil = 0;
   /** A tempo this instrument announced, expected back once through `setConfig` (and ignored). */
   private echoTempo: number | null = null;
   private readonly tempoTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -320,6 +324,7 @@ export class TablaInstrument implements Instrument {
     this.sequencer = new TaalSequencer(this.theka, this.config.tempo, when + count * spm);
     this.sequencer.setRamp(rampOf(this.config.ramp));
     this.scheduledTempo = this.config.tempo;
+    this.scheduledUntil = 0;
     this.scheduledHeard = null;
     this.clock.add(this.task);
   }
@@ -375,6 +380,7 @@ export class TablaInstrument implements Instrument {
     // A ramp steps the tempo only at a sam, which no lehra note crosses, so notes already queued
     // keep their timing; notes queued from here are timed at the new tempo.
     const { strokes, beats } = this.sequencer.advance(until);
+    this.scheduledUntil = until;
     for (const b of beats) {
       this.beats.push(b);
       if (this.beats.length > BEAT_LOG) this.beats.shift();
@@ -443,7 +449,8 @@ export class TablaInstrument implements Instrument {
     if (!this.lehraTone || !this.sequencer) return;
     const hz = this.lehraHz(swara, octave);
     const gain = ctx.createGain();
-    const end = this.lehraEnd(time, this.sequencer.timeAt(endPos));
+    const endAt = this.sequencer.timeAt(endPos);
+    const end = this.lehraEnd(time, endAt);
     gain.gain.setValueAtTime(0, time);
     gain.gain.linearRampToValueAtTime(1, time + LEHRA_ATTACK_S);
     gain.gain.setTargetAtTime(0, end, LEHRA_RELEASE_S / 3);
@@ -462,7 +469,7 @@ export class TablaInstrument implements Instrument {
       osc.stop(stopAt);
       oscillators.push(osc);
     }
-    const voice: LehraVoice = { oscillators, gain, start: time, stopAt, swara, octave, end, endPos };
+    const voice: LehraVoice = { oscillators, gain, start: time, stopAt, swara, octave, end, endPos, endAt };
     oscillators[0]!.onended = () => {
       gain.disconnect();
       this.lehraVoices.delete(voice);
@@ -477,17 +484,20 @@ export class TablaInstrument implements Instrument {
   }
 
   /**
-   * After a tempo change: moves the end of each note not yet released to where its beat position
-   * now falls, so a held note ends with its matra. Notes already releasing are left alone.
+   * After a tempo change: moves the end of each held note to where its beat position now falls,
+   * so it ends with its matra. An end already inside the scheduled window keeps its time, as the
+   * strokes and notes scheduled there do (the note after it is already queued to start then).
+   * That covers every note in its release, which begins well within the window.
    */
   private retimeLehra(now: number): void {
     const seq = this.sequencer;
     if (!seq) return;
     for (const v of this.lehraVoices) {
-      if (v.endPos === null || v.end <= now) continue;
-      const end = Math.max(now, this.lehraEnd(v.start, seq.timeAt(v.endPos)));
+      if (v.endPos === null || v.endAt < this.scheduledUntil) continue;
+      v.endAt = seq.timeAt(v.endPos);
+      const end = Math.max(now, this.lehraEnd(v.start, v.endAt));
       if (end === v.end) continue;
-      // The release is the only envelope event at or after the old end.
+      // The release is the only envelope event at or after the old end, which is beyond `now`.
       v.gain.gain.cancelScheduledValues(v.end);
       v.gain.gain.setTargetAtTime(0, end, LEHRA_RELEASE_S / 3);
       v.end = end;

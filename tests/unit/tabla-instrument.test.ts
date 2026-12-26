@@ -814,6 +814,22 @@ describe('lehra', () => {
     expect(notes[2]!.stoppedAt!).toBeLessThanOrEqual(3 + 0.25 + 1e-9);
   });
 
+  it('keeps the end of a note already inside the scheduled window', async () => {
+    // Yaman · 8 on Keherwa 1 (one bol a matra) at 60: matra 2 is "N.,R", so Ni ends and Re
+    // starts at 1.5 s, where no stroke falls. Once the window reaches 1.5 s, Re is queued to start
+    // then; slowing down must not stretch Ni over it (nor clip Ni if speeding up).
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l8-yaman') };
+    const { ctx, inst, run } = await setup(config, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(1.4);
+    const [ni, re] = ctx.oscillators.filter((o) => o.type === 'square').slice(1, 3);
+    expect(re!.startedAt).toBe(1.5);
+    const before = ni!.stoppedAt!;
+    inst.setConfig({ ...config, tempo: 10 });
+    expect(ni!.stoppedAt).toBe(before);
+    expect(re!.startedAt).toBe(1.5);
+  });
+
   it('keeps that cut when the tempo slows before it', async () => {
     // As above, with the switch scheduled by 2.85 s; then down to 30, which would otherwise
     // stretch Ga's end (position 4) well past the switch at 3 s.
