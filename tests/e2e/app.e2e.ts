@@ -214,14 +214,29 @@ describe('sharing', () => {
     expect(link.startsWith(appUrl() + '#share=')).toBe(true);
     await page.getByRole('img', { name: /QR code for the link/ }).waitFor();
     // The 4-module light margin the QR standard asks for, so cameras find the code on the dark panel.
-    const margins = await page.locator('.share__qr path').evaluate((path) => {
-      const size = Number((path.closest('svg')?.getAttribute('viewBox') ?? '').split(' ')[2]);
+    const qr = await page.locator('.share__qr path').evaluate((path) => {
+      const svg = path.closest('svg');
+      const size = Number((svg?.getAttribute('viewBox') ?? '').split(' ')[2]);
       const moves = [...(path.getAttribute('d') ?? '').matchAll(/M(\d+) (\d+)/g)];
       const xs = moves.map((m) => Number(m[1]));
       const ys = moves.map((m) => Number(m[2]));
-      return [Math.min(...xs), Math.min(...ys), size - 1 - Math.max(...xs), size - 1 - Math.max(...ys)];
+      // The light square behind the code, covering the whole viewBox, margin included.
+      const rect = svg?.querySelector('rect');
+      const style = rect && getComputedStyle(rect);
+      const background = rect
+        ? {
+            fill: rect.getAttribute('fill'),
+            box: [rect.x.baseVal.value, rect.y.baseVal.value, rect.width.baseVal.value, rect.height.baseVal.value],
+            shown: style!.display !== 'none' && style!.visibility === 'visible' && Number(style!.opacity) === 1 && Number(style!.fillOpacity) === 1,
+            // Painted first, under the modules.
+            under: Boolean(rect.compareDocumentPosition(path) & Node.DOCUMENT_POSITION_FOLLOWING),
+          }
+        : null;
+      return { size, modules: xs.length, background, margins: [Math.min(...xs), Math.min(...ys), size - 1 - Math.max(...xs), size - 1 - Math.max(...ys)] };
     });
-    expect(Math.min(...margins)).toBeGreaterThanOrEqual(4);
+    expect(qr.modules).toBeGreaterThan(0);
+    expect(qr.background).toEqual({ fill: '#fff', box: [0, 0, qr.size, qr.size], shown: true, under: true });
+    expect(Math.min(...qr.margins)).toBeGreaterThanOrEqual(4);
     expect(await horizontalOverflow(page)).toBe(0);
     expect(await smallTapTargets(page)).toEqual([]);
 
@@ -698,6 +713,83 @@ describe('practice log and foot pedal', () => {
     await page.getByRole('button', { name: 'Pause all' }).waitFor({ timeout: 20_000 });
     await page.keyboard.press('PageUp');
     await page.getByRole('button', { name: 'Play all' }).waitFor();
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+});
+
+describe('theka editor', () => {
+  it('writes a theka with the bol buttons and an ending variation, and shows the ending as it plays', async () => {
+    const { page, errors } = await openApp(browser, PHONE, '#thekas');
+    await page.getByRole('button', { name: 'New theka' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('Short with ending');
+    const bols = page.getByLabel('Bols', { exact: true });
+    await bols.fill('');
+    const palette = page.getByRole('group', { name: 'Insert bols' });
+    for (const b of ['Dha', 'Dhin', 'Na']) await palette.getByRole('button', { name: b, exact: true }).click();
+    await palette.getByRole('button', { name: 'Accent ^' }).click();
+    await palette.getByRole('button', { name: 'Vibhag |' }).click();
+    await palette.getByRole('button', { name: 'Ta', exact: true }).click();
+    // A space typed after a bol doesn't stop the next one joining its matra.
+    await bols.press('End');
+    await bols.pressSequentially(' ');
+    await palette.getByRole('button', { name: '+ same matra' }).click();
+    await palette.getByRole('button', { name: 'Ke', exact: true }).click();
+    for (const b of ['Tin', 'Na']) await palette.getByRole('button', { name: b, exact: true }).click();
+    expect(await bols.inputValue()).toBe('Dha Dhin Na^ | TaKe Tin Na');
+    // Going straight on to another field keeps it: a bol button doesn't pull focus back later.
+    const kept = await page.evaluate(async () => {
+      const tin = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Insert bols"] button')].find((b) => b.textContent === 'Tin')!;
+      tin.click();
+      document.querySelector<HTMLInputElement>('#theka-markers')!.focus();
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 50))));
+      return document.activeElement?.id;
+    });
+    expect(kept).toBe('theka-markers');
+    await bols.fill('Dha Dhin Na^ | TaKe Tin Na');
+    await page.getByLabel('Vibhag markers').fill('X 0');
+
+    await page.getByRole('switch', { name: 'Ending variation' }).click();
+    await page.getByLabel('Ending bols').fill('TiRaKiTa Dha');
+    await page.getByRole('radio', { name: '2 cycles', exact: true }).click();
+    await page.getByText('the last ones of the cycle once every 2 cycles').waitFor();
+    await page.getByRole('radio', { name: 'cycle', exact: true }).click();
+    await page.getByText('the last ones of the cycle on every cycle').waitFor();
+    await page.getByLabel('Suggested tempo (matras/min)').fill('200');
+    expect(await smallTapTargets(page)).toEqual([]);
+    expect(await horizontalOverflow(page)).toBe(0);
+    await page.getByRole('button', { name: 'Save theka' }).click();
+    await page.getByText('Saved "Short with ending".').waitFor();
+
+    await page.getByRole('button', { name: 'Use in studio' }).click();
+    await page.getByRole('button', { name: 'Play tabla' }).click();
+    await page.getByRole('button', { name: 'Stop tabla' }).waitFor({ timeout: 20_000 });
+    // The last two matras play the ending every cycle: the display shows its bols there.
+    await expect.poll(() => page.locator('.matra.is-varied .matra__alt').first().textContent(), { timeout: 5000 }).toMatch(/TiRaKiTa|Dha/);
+    // Screen readers get the bols being played there too.
+    await expect.poll(() => page.locator('.beats__vibhags').ariaSnapshot(), { timeout: 5000 }).toContain('TiRaKiTa');
+    await page.getByRole('button', { name: 'Stop tabla' }).click();
+    await expect.poll(() => page.locator('.matra.is-varied').count()).toBe(0);
+
+    // Its share link carries the ending, and shows it before anything is added.
+    await page.evaluate(() => (location.hash = '#thekas'));
+    await page.getByRole('button', { name: 'Share', exact: true }).click();
+    const link = await page.getByLabel('Link', { exact: true }).inputValue();
+    await page.goto(link);
+    await page.getByText('Ending, every cycle: TiRaKiTa Dha').waitFor();
+    await page.getByText('You already have this theka, as “Short with ending”.').waitFor();
+
+    // A one-matra cycle whose ending plays every other cycle: the display follows each cycle.
+    const single = { v: 1, t: { n: 'One matra', tl: 'Folk', no: 'Dha', m: ['X'], bpm: 60, e: { no: 'Na', ev: 2 } } };
+    await page.evaluate((h) => (location.hash = h), '#share=' + Buffer.from(JSON.stringify(single)).toString('base64url'));
+    await page.getByRole('button', { name: 'Add to my thekas' }).click();
+    await page.getByRole('button', { name: 'Play it in the studio' }).click();
+    await page.getByRole('button', { name: 'Play tabla' }).click();
+    await page.getByRole('button', { name: 'Stop tabla' }).waitFor({ timeout: 20_000 });
+    await expect.poll(() => page.locator('.matra.is-varied .matra__alt').textContent(), { timeout: 5000 }).toBe('Na');
+    await expect.poll(() => page.locator('.matra.is-varied').count(), { timeout: 5000 }).toBe(0);
+    await expect.poll(() => page.locator('.matra.is-varied').count(), { timeout: 5000 }).toBe(1);
+    await page.getByRole('button', { name: 'Stop tabla' }).click();
     expect(errors).toEqual([]);
     await page.context().close();
   });

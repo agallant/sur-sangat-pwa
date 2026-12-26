@@ -14,7 +14,7 @@
  */
 
 import { resolveStrokes, type BayanStroke, type DayanStroke } from './bols';
-import type { Emphasis, ParsedTheka, VibhagMarker } from './notation';
+import type { Emphasis, Matra, ParsedTheka, VibhagMarker } from './notation';
 import { clampTempo } from './tempo';
 
 export interface StrokeEvent {
@@ -50,6 +50,8 @@ export interface BeatEvent {
   tempo: number;
   /** Global beat count at this matra's start, for `TaalSequencer.timeAt`. */
   position: number;
+  /** True when this matra is from the theka's ending variation. */
+  varied: boolean;
 }
 
 /** Gradual tempo change: `step` matras/min every `everyCycles` cycles until `target`. */
@@ -244,7 +246,8 @@ export class TaalSequencer {
         this.samDue = false;
         this.rampAtSam();
       }
-      const m = this.theka.matras[this.matra]!;
+      const ending = this.endingAt(this.matra, this.cycle);
+      const m = ending ?? this.theka.matras[this.matra]!;
       const n = m.bols.length;
       const time = this.timeOf(this.beat + this.sub / n);
       if (time >= until) break;
@@ -262,6 +265,7 @@ export class TaalSequencer {
           theka: this.theka,
           tempo: this.tempo,
           position: this.beat,
+          varied: ending !== null,
         };
         beats.push(beat);
         this.lastBeat = beat;
@@ -297,6 +301,14 @@ export class TaalSequencer {
       }
     }
     return { strokes, beats };
+  }
+
+  /** The ending's matra in place of the theka's, on the cycles it plays; else null. */
+  private endingAt(matra: number, cycle: number): Matra | null {
+    const ending = this.theka.ending;
+    if (!ending || (cycle + 1) % ending.every !== 0) return null;
+    const from = this.theka.matras.length - ending.matras.length;
+    return matra >= from ? ending.matras[matra - from]! : null;
   }
 
   private velocity(matra: number, sub: number, emphasis: Emphasis): number {

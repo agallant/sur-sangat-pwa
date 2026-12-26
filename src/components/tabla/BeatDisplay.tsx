@@ -70,11 +70,30 @@ export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing,
 
   useEffect(() => {
     let current = -1;
-    const show = (matra: number, pulse: number, cycle: number) => {
-      if (matra !== current) {
+    let currentCycle = -1;
+    /** Shows a cell's own bols again after an ending variation showed its bols there. */
+    const restore = () => {
+      for (const cell of cells.current) {
+        if (!cell?.classList.contains('is-varied')) continue;
+        cell.classList.remove('is-varied');
+      }
+    };
+    const show = (matra: number, pulse: number, cycle: number, beat?: BeatEvent) => {
+      // A new cycle is a new beat even on the same matra (a one-matra cycle, or frames that skipped sam).
+      if (matra !== current || cycle !== currentCycle) {
         cells.current[current]?.classList.remove('is-current');
-        cells.current[matra]?.classList.add('is-current');
+        const cell = cells.current[matra];
+        cell?.classList.add('is-current');
+        if (matra < 0 || cycle !== currentCycle) restore();
+        // An ending variation plays other bols here: show what is heard.
+        if (cell && beat?.varied) {
+          cell.classList.add('is-varied');
+          // Preact leaves this span's contents alone (it renders it empty), so it's safe to fill here.
+          const alt = cell.querySelector<HTMLElement>('.matra__alt');
+          if (alt) alt.textContent = matraText(beat.bols);
+        }
         current = matra;
+        currentCycle = cycle;
       }
       light.current?.style.setProperty('--pulse', pulse.toFixed(3));
       light.current?.classList.toggle('is-sam', matra === 0 && pulse > 0);
@@ -107,7 +126,7 @@ export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing,
           const sub = (phase * pulses) % 1;
           // Each pulse flashes and fades over its first half; with reduced motion the light stays on.
           const pulse = reduceMotion ? 1 : Math.max(0, 1 - sub * 2);
-          show(beat.matra, pulse, beat.cycle);
+          show(beat.matra, pulse, beat.cycle, beat);
         }
       }
       frame = requestAnimationFrame(loop);
@@ -117,7 +136,8 @@ export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing,
       cancelAnimationFrame(frame);
       show(-1, 0, 0);
     };
-  }, [playing, parsed, pulses, reduceMotion]);
+    // showBols: the ending's bols span mounts empty when bols are turned on, so start again and fill it.
+  }, [playing, parsed, pulses, reduceMotion, showBols]);
 
   cells.current.length = parsed.matras.length;
   // A Carnatic tala: its angas name the sections, and each akshara shows its hand gesture.
@@ -163,6 +183,7 @@ export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing,
                       </span>
                     )}
                     {showBols && <span class="matra__bols">{matraText(m.bols.map((b) => b.bol ?? 'S'))}</span>}
+                    {showBols && <span class="matra__bols matra__alt" />}
                   </li>
                 );
               })}
