@@ -446,7 +446,7 @@ export function SettingsScreen() {
             value={s.display.script}
             options={[
               { value: 'latin', label: 'Dha Dhin · Sa Pa' },
-              { value: 'devanagari', label: 'धा धिं · सा प' },
+              { value: 'devanagari', label: 'धा धिं · सा प', lang: 'hi' },
             ]}
             onChange={(script) => updateSettings((c) => ({ ...c, display: { ...c.display, script } }))}
           />

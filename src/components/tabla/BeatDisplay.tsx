@@ -4,7 +4,7 @@ import { angaName, kriyaLabel, kriyas, parseAngas, type Anga, type Kriya } from 
 import type { ParsedTheka } from '../../music/tabla/notation';
 import type { BeatEvent } from '../../music/tabla/sequencer';
 import { LAYA_PULSES, type Laya } from '../../music/tabla/tempo';
-import { matraText, scriptLang, taalText, type Script } from '../../music/script';
+import { matraText, scriptLang, type Script } from '../../music/script';
 
 /** Selected thekas remembered, so a beat from one chosen a moment ago can still be shown. */
 const RECENT_THEKAS = 4;
@@ -152,7 +152,7 @@ export function BeatDisplay({ theka: selected, resolve, laya, showBols, playing,
           —
         </span>
       </div>
-      <ol class="beats__vibhags" aria-label={`${taalText(theka.taal, script)}: ${parsed.matras.length} ${beatWord} in ${parsed.vibhags.map((v) => v.matras.length).join(' + ')}`}>
+      <ol class="beats__vibhags" aria-label={`${theka.taal}: ${parsed.matras.length} ${beatWord} in ${parsed.vibhags.map((v) => v.matras.length).join(' + ')}`}>
         {parsed.vibhags.map((v, vi) => (
           <li key={vi} class={`vibhag vibhag--${v.marker === '0' ? 'khali' : vi === 0 ? 'sam' : 'tali'}`}>
             {angas ? (

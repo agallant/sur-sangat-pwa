@@ -1,8 +1,11 @@
+import type { ComponentChildren } from 'preact';
 import { useId } from 'preact/hooks';
 
 export interface SegmentedOption<T extends string> {
   value: T;
-  label: string;
+  label: ComponentChildren;
+  /** The label's language, when it isn't the page's (English). */
+  lang?: string;
 }
 
 export interface SegmentedProps<T extends string> {
@@ -28,7 +31,7 @@ export function Segmented<T extends string>({ label, value, options, onChange }:
               checked={o.value === value}
               onChange={() => onChange(o.value)}
             />
-            <span>{o.label}</span>
+            <span lang={o.lang}>{o.label}</span>
           </label>
         ))}
       </div>

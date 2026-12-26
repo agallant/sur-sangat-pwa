@@ -64,13 +64,28 @@ export function matraText(bols: readonly (string | null)[], script: Script = 'la
 /** Swara names: Sa Re Ga Ma Pa Dha Ni. */
 const SWARA_DEVANAGARI: Record<string, string> = { Sa: 'सा', Re: 'रे', Ga: 'ग', Ma: 'म', Pa: 'प', Dha: 'ध', Ni: 'नि' };
 
-export function swaraText(swara: string, script: Script = 'latin'): string {
-  return script === 'devanagari' ? (SWARA_DEVANAGARI[swara] ?? swara) : swara;
+/** A translation from one of these tables, never an inherited property ("__proto__", "constructor"). */
+function lookup(table: Record<string, string>, key: string): string | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
 }
 
-/** A label that starts with a swara ("Pa (low)"), with the swara in the chosen script. */
+export function swaraText(swara: string, script: Script = 'latin'): string {
+  return script === 'devanagari' ? (lookup(SWARA_DEVANAGARI, swara) ?? swara) : swara;
+}
+
+/**
+ * A label that starts with a swara ("Pa (low)"), split so the swara can be written in the chosen
+ * script and marked as Hindi while the rest (" (low)", "Off") stays English.
+ */
+export function swaraParts(label: string, script: Script = 'latin'): { swara: string; rest: string; lang: string | undefined } {
+  const m = script === 'latin' ? null : /^(Sa|Re|Ga|Ma|Pa|Dha|Ni)\b/.exec(label);
+  return m ? { swara: swaraText(m[1]!, script), rest: label.slice(m[1]!.length), lang: 'hi' } : { swara: '', rest: label, lang: undefined };
+}
+
+/** The same label as one string ("प (low)"). */
 export function swaraLabel(label: string, script: Script = 'latin'): string {
-  return script === 'latin' ? label : label.replace(/^(Sa|Re|Ga|Ma|Pa|Dha|Ni)\b/, (m) => swaraText(m, script));
+  const { swara, rest } = swaraParts(label, script);
+  return swara + rest;
 }
 
 const TAAL_DEVANAGARI: Record<string, string> = {
@@ -108,7 +123,12 @@ const TAAL_DEVANAGARI: Record<string, string> = {
 
 /** A taal's name; one the app doesn't know (a player's own) stays as written. */
 export function taalText(taal: string, script: Script = 'latin'): string {
-  return script === 'devanagari' ? (TAAL_DEVANAGARI[taal] ?? taal) : taal;
+  return script === 'devanagari' ? (lookup(TAAL_DEVANAGARI, taal) ?? taal) : taal;
+}
+
+/** The lang attribute for a taal's name: Hindi only when it is shown translated. */
+export function taalLang(taal: string, script: Script): string | undefined {
+  return script === 'devanagari' && lookup(TAAL_DEVANAGARI, taal) !== undefined ? 'hi' : undefined;
 }
 
 /** The lang attribute for text in this script, so it is shaped and read aloud correctly. */

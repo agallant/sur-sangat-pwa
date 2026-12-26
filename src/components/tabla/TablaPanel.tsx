@@ -11,7 +11,7 @@ import { BeatDisplay } from './BeatDisplay';
 import { LehraControl } from './LehraControl';
 import { PracticePanel } from './PracticePanel';
 import { TempoControl } from './TempoControl';
-import { scriptLang, taalText } from '../../music/script';
+import { taalLang, taalText } from '../../music/script';
 
 type TablaSettings = TablaConfig & { mix: { volume: number; muted: boolean } };
 
@@ -101,7 +101,7 @@ export function TablaPanel() {
         </select>
         <p class="theka-info">
           <span>
-            <span lang={scriptLang(script)}>{taalText(theka.taal, script)}</span> · {theka.parsed.matras.length} {theka.tradition === 'carnatic' ? 'aksharas' : 'matras'} ({theka.parsed.vibhags.map((v) => v.matras.length).join('+')})
+            <span lang={taalLang(theka.taal, script)}>{taalText(theka.taal, script)}</span> · {theka.parsed.matras.length} {theka.tradition === 'carnatic' ? 'aksharas' : 'matras'} ({theka.parsed.vibhags.map((v) => v.matras.length).join('+')})
             {theka.tradition === 'carnatic' && ' · mridangam'}
           </span>
           {theka.number === '' ? (

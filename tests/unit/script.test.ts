@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { KNOWN_BOLS } from '../../src/music/tabla/bols';
 import { THEKA_SPECS } from '../../src/music/tabla/catalog';
-import { matraText, swaraLabel, swaraText, taalText } from '../../src/music/script';
+import { matraText, swaraLabel, swaraParts, swaraText, taalLang, taalText } from '../../src/music/script';
 import { DEFAULT_SETTINGS, sanitizeSettings } from '../../src/state/settings';
 
 describe('Devanagari', () => {
@@ -27,6 +27,21 @@ describe('Devanagari', () => {
     for (const t of new Set(THEKA_SPECS.map((s) => s.taal))) expect(taalText(t, 'devanagari'), t).toMatch(/^[\u0900-\u097F ]+$/);
     expect(taalText('My own taal', 'devanagari')).toBe('My own taal');
     expect(taalText('Teentaal')).toBe('Teentaal');
+    // A player may name a taal anything: names that are object properties stay as written too.
+    for (const name of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+      expect(taalText(name, 'devanagari')).toBe(name);
+      expect(swaraText(name, 'devanagari')).toBe(name);
+      expect(taalLang(name, 'devanagari')).toBeUndefined();
+    }
+  });
+
+  it('marks as Hindi only what it writes in Devanagari', () => {
+    expect(taalLang('Teentaal', 'devanagari')).toBe('hi');
+    expect(taalLang('My own taal', 'devanagari')).toBeUndefined();
+    expect(taalLang('Teentaal', 'latin')).toBeUndefined();
+    expect(swaraParts('Pa (low)', 'devanagari')).toEqual({ swara: 'प', rest: ' (low)', lang: 'hi' });
+    expect(swaraParts('Off', 'devanagari')).toEqual({ swara: '', rest: 'Off', lang: undefined });
+    expect(swaraParts('Pa (low)', 'latin')).toEqual({ swara: '', rest: 'Pa (low)', lang: undefined });
   });
 
   it('is off by default and kept through a reload', () => {

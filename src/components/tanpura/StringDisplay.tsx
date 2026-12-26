@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'preact/hooks';
 import type { TanpuraPluck } from '../../instruments/tanpura/TanpuraInstrument';
+import type { Script } from '../../music/script';
 import type { StringTuning } from '../../music/tanpura/strings';
+import { SwaraName } from '../SwaraName';
 
 export interface StringDisplayProps {
   tunings: StringTuning[];
@@ -11,6 +13,8 @@ export interface StringDisplayProps {
   plucks: () => readonly TanpuraPluck[];
   /** Reduced motion: a plucked string lights steadily instead of glowing and fading. */
   reduceMotion: boolean;
+  /** The script swara names are written in. */
+  script?: Script;
 }
 
 /**
@@ -18,7 +22,7 @@ export interface StringDisplayProps {
  * an animation frame loop, not from timers, so the light matches what you hear). Updates the DOM
  * directly instead of re-rendering through Preact: this runs 60+ times a second.
  */
-export function StringDisplay({ tunings, levels, playing, now, plucks, reduceMotion }: StringDisplayProps) {
+export function StringDisplay({ tunings, levels, playing, now, plucks, reduceMotion, script = 'latin' }: StringDisplayProps) {
   const refs = useRef<(HTMLLIElement | null)[]>([]);
 
   useEffect(() => {
@@ -58,7 +62,9 @@ export function StringDisplay({ tunings, levels, playing, now, plucks, reduceMot
           style={{ '--level': String((levels[i] ?? 0) / 100) }}
         >
           <span class="strings__line" aria-hidden="true" />
-          <span class="strings__label">{t.label}</span>
+          <span class="strings__label">
+            <SwaraName label={t.label} script={script} />
+          </span>
           <span class="strings__hz">
             {t.hz === null ? (
               <>
