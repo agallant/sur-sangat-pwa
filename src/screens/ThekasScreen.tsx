@@ -191,7 +191,7 @@ export function ThekasScreen() {
               <button type="button" class="btn btn--primary" disabled={full} onClick={() => (editing.value = { ...EMPTY })}>
                 New theka
               </button>
-              {current && (
+              {current && current.parsed.tradition !== 'carnatic' && (
                 <button
                   type="button"
                   class="btn btn--wrap"
@@ -210,6 +210,9 @@ export function ThekasScreen() {
                 </button>
               )}
             </div>
+            {current?.parsed.tradition === 'carnatic' && (
+              <p class="note">Your own thekas play on the tabla, so a Carnatic tala can't be used as a starting point yet.</p>
+            )}
             {full && <p class="note">You have {MAX_USER_THEKAS} thekas, the most that fit. Delete one to add another.</p>}
             {own.length === 0 ? (
               <p class="note">None yet. {THEKAS.length} built-in thekas are in the studio's list.</p>

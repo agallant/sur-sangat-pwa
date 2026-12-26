@@ -33,6 +33,7 @@ export type BayanStroke = 'ge' | 'ka' | MridangamLeftStroke;
 
 /** Hindustani thekas play on the tabla; Carnatic talas on the mridangam. */
 export type Tradition = 'hindustani' | 'carnatic';
+export const TRADITIONS: readonly Tradition[] = ['hindustani', 'carnatic'];
 
 export const DAYAN_STROKES: readonly DayanStroke[] = ['na', 'tin', 'tun', 'te', 'ra'];
 export const BAYAN_STROKES: readonly BayanStroke[] = ['ge', 'ka'];

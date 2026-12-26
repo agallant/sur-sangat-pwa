@@ -214,6 +214,10 @@ describe('Carnatic talas', () => {
     expect(await outputLevel(page)).toBeGreaterThan(-40);
     await page.getByRole('button', { name: 'Stop tabla' }).click();
     await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/carnatic.png` : undefined });
+    // A tala can't seed one of your own thekas (they play on the tabla): the screen says so.
+    await page.goto(page.url().split('#')[0] + '#thekas');
+    await expect.poll(() => page.getByText("a Carnatic tala can't be used as a starting point yet").count()).toBe(1);
+    expect(await page.getByRole('button', { name: /^Start from/ }).count()).toBe(0);
     expect(errors).toEqual([]);
     await page.context().close();
   });

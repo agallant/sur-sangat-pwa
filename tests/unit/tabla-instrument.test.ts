@@ -685,10 +685,10 @@ describe('mridangam', () => {
     return { renderer, asked };
   }
 
-  it('renders only the mridangam strokes for a Carnatic tala, and plays them', async () => {
+  it('renders the strokes of both drums, and plays a Carnatic tala on the mridangam', async () => {
     const { renderer, asked } = recording();
     const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 }, thekaById('c01')!.parsed, renderer);
-    expect(new Set(asked)).toEqual(new Set(['nam', 'din', 'chapu', 'ki', 'thom', 'tha']));
+    expect(new Set(asked)).toEqual(new Set(['na', 'tin', 'tun', 'te', 'ra', 'ge', 'ka', 'nam', 'din', 'chapu', 'ki', 'thom', 'tha']));
     inst.start(0);
     run(2.1);
     // Adi: Tha Dhi Thom Nam on matras 0–3, one stroke each.
@@ -698,29 +698,61 @@ describe('mridangam', () => {
     expect(buses[1]).toBe(buses[0]);
   });
 
-  it('prepares the mridangam when a Carnatic tala is chosen while the tabla plays', async () => {
+  /** Every beat of the given tradition sounded: a source started at its time. */
+  function allSounded(ctx: FakeAudioContext, inst: TablaInstrument, tradition: string): number {
+    const beats = inst.recentBeats().filter((b) => b.theka.tradition === tradition && b.bols[0] !== 'S');
+    for (const b of beats) expect(ctx.sources.some((src) => Math.abs(src.startedAt! - b.time) < 1e-9)).toBe(true);
+    return beats.length;
+  }
+
+  it('switches between the tabla and the mridangam while playing, with no silent beats', async () => {
     const { renderer, asked } = recording();
     const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 }, thekaById('t60')!.parsed, renderer);
-    expect(asked).not.toContain('thom');
     inst.start(0);
     run(1);
+    const rendered = asked.length;
     inst.setTheka(thekaById('c01')!.parsed);
-    expect(asked).toContain('thom');
-    // Until the mridangam is ready the tabla keeps playing, with no silent beats.
-    run(0.5);
-    expect(inst.recentBeats().at(-1)!.theka.tradition).toBe('hindustani');
-    await vi.waitFor(() => expect(inst.recentBeats().length).toBeGreaterThan(0), { timeout: 2000 });
-    for (let i = 0; i < 100 && !(inst as unknown as { hasStrokesFor(t: unknown): boolean }).hasStrokesFor(thekaById('c01')!.parsed); i++) {
-      await new Promise((r) => setTimeout(r, 10));
-    }
-    const before = ctx.sources.length;
-    run(1.5);
+    // Nothing more to render: the switch happens at the next sam, as for any theka.
+    expect(asked).toHaveLength(rendered);
+    run(4);
     expect(inst.recentBeats().at(-1)!.theka.tradition).toBe('carnatic');
-    expect(ctx.sources.length).toBeGreaterThan(before);
-    // Every beat of the tala sounds: none fell silent for want of a sample.
-    const talaBeats = inst.recentBeats().filter((b) => b.theka.tradition === 'carnatic');
-    expect(talaBeats.length).toBeGreaterThan(2);
-    for (const b of talaBeats) expect(ctx.sources.some((src) => Math.abs(src.startedAt! - b.time) < 1e-9)).toBe(true);
+    expect(allSounded(ctx, inst, 'carnatic')).toBeGreaterThan(2);
+    inst.setTheka(thekaById('t60')!.parsed);
+    run(4);
+    expect(inst.recentBeats().at(-1)!.theka.tradition).toBe('hindustani');
+    expect(allSounded(ctx, inst, 'hindustani')).toBeGreaterThan(2);
+  });
+
+  it('plays a Carnatic tala from its first beat when chosen while stopped', async () => {
+    // Hindustani, Carnatic and back while stopped, then start on a tala: the bank never lost a
+    // drum, so every beat sounds from the first.
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 }, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(1);
+    inst.stop(ctx.currentTime);
+    inst.setTheka(thekaById('c01')!.parsed);
+    inst.setTheka(thekaById('t60')!.parsed);
+    inst.setTheka(thekaById('c04')!.parsed);
+    const from = ctx.sources.length;
+    const when = ctx.currentTime + 0.1;
+    inst.start(when);
+    run(2);
+    expect(ctx.sources[from]!.startedAt).toBeCloseTo(when, 9);
+    expect(allSounded(ctx, inst, 'carnatic')).toBeGreaterThan(2);
+  });
+
+  it('counts in on the mridangam for a Carnatic tala, on the tabla otherwise', async () => {
+    for (const [id, stroke] of [['c01', 'ki'], ['t60', 'te']] as const) {
+      const { renderer, asked } = recording();
+      const { ctx, inst } = await setup({ tempo: 60, variation: 0, countIn: 2 }, thekaById(id)!.parsed, renderer);
+      void asked;
+      inst.start(0);
+      // The two count-in clicks are the first sources, a second apart, from the closed stroke.
+      const clicks = ctx.sources.slice(0, 2);
+      expect(clicks.map((s) => s.startedAt)).toEqual([0, 1]);
+      const bank = (inst as unknown as { bank: Map<string, { buffer: unknown }[]> }).bank;
+      expect(bank.get(stroke)!.map((x) => x.buffer)).toContain(clicks[0]!.buffer);
+    }
   });
 });
 

@@ -2,7 +2,7 @@ import { smoothSet, volumeToGain } from '../../audio/gain';
 import type { OfflineRenderer } from '../../audio/render/OfflineRenderer';
 import type { LookaheadClock, ScheduleTask } from '../../audio/scheduling/LookaheadClock';
 import type { Instrument } from '../../audio/types';
-import { strokesOf, type Tradition } from '../../music/tabla/bols';
+import { strokesOf, TRADITIONS } from '../../music/tabla/bols';
 import { DEFAULT_TABLA, bayanBendCents, type TablaConfig } from '../../music/tabla/config';
 import type { ParsedTheka } from '../../music/tabla/notation';
 import { TaalSequencer, type BeatEvent, type StrokeEvent, type TempoRamp } from '../../music/tabla/sequencer';
@@ -296,31 +296,9 @@ export class TablaInstrument implements Instrument {
   setTheka(theka: ParsedTheka): void {
     if (theka === this.theka) return;
     this.theka = theka;
-    if (!this.ctx || this.hasStrokesFor(theka)) {
-      this.sequencer?.setTheka(theka);
-      return;
-    }
-    // A Carnatic tala plays on the mridangam (or back to the tabla): its strokes aren't rendered
-    // yet, so the change waits for them rather than playing silent beats. A render takes a
-    // fraction of a second.
-    void this.renderBank().then(() => {
-      if (this.theka === theka) this.sequencer?.setTheka(theka);
-    });
-  }
-
-  private hasStrokesFor(theka: ParsedTheka): boolean {
-    const { dayan, bayan } = strokesOf(theka.tradition);
-    return [...dayan, ...bayan].every((s) => this.bank.has(s));
-  }
-
-  /** The drums needed: the chosen theka's, and the playing one's until the switch at sam. */
-  private traditions(): Tradition[] {
-    const set = new Set<Tradition>();
-    if (this.theka) set.add(this.theka.tradition);
-    const playing = this.sequencer?.currentTheka;
-    if (playing && this.isPlaying) set.add(playing.tradition);
-    if (set.size === 0) set.add('hindustani');
-    return [...set];
+    // The bank holds both the tabla's and the mridangam's strokes, so any theka or tala can
+    // start or take over at once, with no beat waiting for its sound.
+    this.sequencer?.setTheka(theka);
   }
 
   setConfig(config: TablaConfig): void {
@@ -350,7 +328,9 @@ export class TablaInstrument implements Instrument {
     this.lehraTheka = null;
     const spm = 60 / this.config.tempo;
     const count = this.config.countIn;
-    for (let i = 0; i < count; i++) this.strike('dayan', 'te', when + i * spm, i === 0 ? COUNT_IN_FIRST : COUNT_IN_REST, 0);
+    // A closed stroke of the drum about to play: Te on the tabla, Ki on the mridangam.
+    const tick: StrokeKind = this.theka.tradition === 'carnatic' ? 'ki' : 'te';
+    for (let i = 0; i < count; i++) this.strike('dayan', tick, when + i * spm, i === 0 ? COUNT_IN_FIRST : COUNT_IN_REST, 0);
     this.countInEnd = count > 0 ? when + count * spm : 0;
     this.sequencer = new TaalSequencer(this.theka, this.config.tempo, when + count * spm);
     this.sequencer.setRamp(rampOf(this.config.ramp));
@@ -692,14 +672,14 @@ export class TablaInstrument implements Instrument {
     }, RERENDER_DELAY_MS);
   }
 
-  /** Renders every stroke variant at the current pitches (reusing cached ones). */
+  /** Renders every stroke variant of both drums at the current pitches (reusing cached ones). */
   private async renderBank(): Promise<void> {
     const ctx = this.ctx;
     if (!ctx) return;
     const generation = ++this.renderGeneration;
     const wanted: { stroke: StrokeKind; hz: number; variant: number; bend: number; key: string }[] = [];
     const bend = bayanBendCents(this.config.bayanGlide);
-    for (const tradition of this.traditions()) {
+    for (const tradition of TRADITIONS) {
       const { dayan, bayan } = strokesOf(tradition);
       for (const stroke of dayan) {
         for (let v = 0; v < STROKE_VARIANTS; v++) wanted.push({ stroke, hz: this.dayanHz, variant: v, bend: 0, key: `${stroke}:${this.dayanHz.toFixed(2)}:${v}` });
