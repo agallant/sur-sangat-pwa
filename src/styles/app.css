@@ -1083,6 +1083,21 @@ code {
   border-color: var(--gold);
 }
 
+/* An ending variation: the bols heard replace the theka's in that cell until sam. */
+.matra__alt,
+.matra.is-varied .matra__bols:not(.matra__alt) {
+  display: none;
+}
+
+.matra.is-varied .matra__alt {
+  display: block;
+  color: var(--saffron);
+}
+
+.matra.is-varied {
+  border-style: dashed;
+}
+
 .vibhag--sam .matra:first-child.is-current {
   background: #5a2f17;
   border-color: var(--saffron);
@@ -1425,4 +1440,17 @@ kbd {
 .lehra__notes {
   font-family: ui-monospace, 'SF Mono', Menlo, monospace;
   overflow-wrap: anywhere;
+}
+
+/* ---------- Theka editor: bol palette ---------- */
+
+.palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.palette__bol {
+  min-width: 44px;
 }

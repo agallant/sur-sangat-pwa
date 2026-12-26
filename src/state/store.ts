@@ -105,7 +105,9 @@ export function saveUserTheka(theka: Omit<UserTheka, 'id' | 'updatedAt'> & { id?
     markers: theka.markers.map((m) => m.trim()),
     updatedAt: Date.now(),
   };
-  const problem = userThekaProblem(entry.notation, entry.markers);
+  if (theka.ending) entry.ending = { notation: normalizeNotation(theka.ending.notation), every: theka.ending.every };
+  else delete entry.ending;
+  const problem = userThekaProblem(entry.notation, entry.markers, entry.ending);
   if (problem) throw new NotationError(problem);
   setLibrary({
     ...lib,
@@ -181,16 +183,25 @@ export function recallPreset(id: string): boolean {
 export type ImportResult = { ok: true; id: string; existing: boolean } | { ok: false; reason: string };
 
 /** A theka of yours with the same bols and vibhags, if there is one. */
-export function sameUserTheka(theka: Pick<UserTheka, 'notation' | 'markers'>): UserTheka | undefined {
+export function sameUserTheka(theka: Pick<UserTheka, 'notation' | 'markers' | 'ending'>): UserTheka | undefined {
   const notation = normalizeNotation(theka.notation);
-  return library.value.thekas.find((t) => t.notation === notation && t.markers.join(' ') === theka.markers.join(' '));
+  // The same bols with another ending (or none) is a different theka to play.
+  const ending = (t: Pick<UserTheka, 'ending'>) => (t.ending ? `${normalizeNotation(t.ending.notation)}/${t.ending.every}` : '');
+  return library.value.thekas.find((t) => t.notation === notation && t.markers.join(' ') === theka.markers.join(' ') && ending(t) === ending(theka));
 }
 
 /** Adds a shared theka to your thekas, or finds the copy you already have. */
 export function importSharedTheka(theka: UserTheka): ImportResult {
   const same = sameUserTheka(theka);
   if (same) return { ok: true, id: same.id, existing: true };
-  const id = saveUserTheka({ name: theka.name, taal: theka.taal, notation: theka.notation, markers: theka.markers, defaultTempo: theka.defaultTempo });
+  const id = saveUserTheka({
+    name: theka.name,
+    taal: theka.taal,
+    notation: theka.notation,
+    markers: theka.markers,
+    defaultTempo: theka.defaultTempo,
+    ...(theka.ending ? { ending: theka.ending } : {}),
+  });
   return id ? { ok: true, id, existing: false } : { ok: false, reason: `You already have ${MAX_USER_THEKAS} thekas, the most there is room for. Delete one first.` };
 }
 

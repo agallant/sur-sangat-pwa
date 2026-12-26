@@ -35,6 +35,26 @@ describe('share links', () => {
     expect(back.theka.id).toMatch(/^u-/);
   });
 
+  it('carry the ending variation of a theka, and refuse a link whose ending cannot play', () => {
+    const withEnding: UserTheka = { ...theka, ending: { notation: 'TiRaKiTa Dha', every: 4 } };
+    const back = readShare(shareTheka(withEnding));
+    if (isRejected(back) || back.kind !== 'theka') throw new Error('expected a theka');
+    expect(back.theka.ending).toEqual({ notation: 'TiRaKiTa Dha', every: 4 });
+    // A theka without one carries none.
+    const plain = readShare(shareTheka(theka));
+    if (isRejected(plain) || plain.kind !== 'theka') throw new Error('expected a theka');
+    expect(plain.theka.ending).toBeUndefined();
+    const t = { n: 'X', tl: 'Keherwa', no: 'Dha Ge Na Ti | Na Ka Dhi Na', m: ['X', '0'], bpm: 100 };
+    const reason = (e: unknown) => {
+      const r = readShare(SHARE_PREFIX + b64({ v: 1, t: { ...t, e } }));
+      return isRejected(r) ? r.reason : 'accepted';
+    };
+    expect(reason({ no: 'Dha', ev: 3 })).toMatch(/every 1, 2, 4 or 8/);
+    expect(reason({ no: Array(9).fill('Dha').join(' '), ev: 1 })).toMatch(/cycle only 8/);
+    expect(reason('Dha')).toMatch(/ending variation is not readable/);
+    expect(reason({ no: 5, ev: 1 })).toMatch(/ending variation is not readable/);
+  });
+
   it('carry a preset, with its own theka when it plays one', () => {
     const plain = readShare(sharePreset(preset('t00'), null));
     if (isRejected(plain) || plain.kind !== 'preset') throw new Error('expected a preset');
@@ -132,6 +152,18 @@ describe('adding what a link shares', () => {
     const again = importSharedTheka({ ...theka, id: 'u-2', name: 'Renamed by a friend' });
     expect(again).toEqual({ ok: true, id: first.ok ? first.id : '', existing: true });
     expect(library.peek().thekas.length).toBe(before + 1);
+  });
+
+  it('keeps a shared ending, and counts the same bols with another ending as another theka', () => {
+    const bols = { ...theka, notation: 'Dha Dhin Dhin Dha | Dha Tin Tin Ta', markers: ['X', '0'] };
+    const plain = importSharedTheka({ ...bols, id: 'u-p' });
+    const ended = importSharedTheka({ ...bols, id: 'u-e', ending: { notation: 'TiRaKiTa Dha', every: 2 } });
+    expect(plain).toMatchObject({ ok: true, existing: false });
+    expect(ended).toMatchObject({ ok: true, existing: false });
+    const added = library.peek().thekas.find((x) => ended.ok && x.id === ended.id)!;
+    expect(added.ending).toEqual({ notation: 'TiRaKiTa Dha', every: 2 });
+    // The same ending again is the copy you have.
+    expect(importSharedTheka({ ...bols, id: 'u-e2', ending: { notation: 'TiRaKiTa Dha', every: 2 } })).toMatchObject({ existing: true, id: ended.ok ? ended.id : '' });
   });
 
   it('adds a preset with its theka, pointing at the copy on this device', () => {

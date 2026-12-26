@@ -34,6 +34,8 @@ interface WireTheka {
   no: string;
   m: string[];
   bpm: number;
+  /** Its ending variation, if it has one: bols and every how many cycles. */
+  e?: { no: string; ev: number };
 }
 
 interface Wire {
@@ -63,7 +65,7 @@ function fromBase64Url(data: string): string {
 }
 
 function wireTheka(t: UserTheka): WireTheka {
-  return { n: t.name, tl: t.taal, no: t.notation, m: t.markers, bpm: t.defaultTempo };
+  return { n: t.name, tl: t.taal, no: t.notation, m: t.markers, bpm: t.defaultTempo, ...(t.ending ? { e: { no: t.ending.notation, ev: t.ending.every } } : {}) };
 }
 
 /** The hash part of a link sharing `theka`. */
@@ -130,7 +132,11 @@ export function readShare(hash: string): Shared | Rejected {
   let theka: UserTheka | null = null;
   if (w.t !== undefined) {
     const t = w.t as Partial<WireTheka> | null;
-    const raw = t && typeof t === 'object' ? { name: t.n, taal: t.tl, notation: t.no, markers: t.m, defaultTempo: t.bpm } : null;
+    // An ending goes through the same checks as one in a backup file; one that isn't an object is
+    // passed on as it is, so those checks refuse it.
+    const e = t && typeof t === 'object' ? (t.e as unknown) : undefined;
+    const ending = e !== null && typeof e === 'object' ? { notation: (e as { no?: unknown }).no, every: (e as { ev?: unknown }).ev } : e;
+    const raw = t && typeof t === 'object' ? { name: t.n, taal: t.tl, notation: t.no, markers: t.m, defaultTempo: t.bpm, ending } : null;
     const checked = sanitizeUserTheka(raw);
     if (isRejected(checked)) return checked;
     theka = checked;

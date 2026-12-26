@@ -54,6 +54,11 @@ export function SharedScreen({ hash }: { hash: string }) {
               <span class="tag tag--own">{shared.kind === 'preset' ? 'Comes with its theka' : 'Theka'}</span>
             </p>
             <p class="share__notation">{shared.theka!.notation}</p>
+            {shared.theka!.ending && (
+              <p class="share__notation">
+                Ending, every {shared.theka!.ending.every === 1 ? 'cycle' : `${shared.theka!.ending.every} cycles`}: {shared.theka!.ending.notation}
+              </p>
+            )}
             {already && <p class="note">You already have this theka, as “{already.name}”. It won’t be added twice.</p>}
           </>
         )}
