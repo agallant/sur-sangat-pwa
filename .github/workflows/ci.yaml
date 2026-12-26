@@ -56,6 +56,32 @@ jobs:
         if: steps.setup.outputs.has-project == 'true'
         run: .github/scripts/run-script.sh test
 
+      # Optional: browser tests in a "test:e2e" script, run when the project has one. When the
+      # project depends on Playwright, its own version installs the browsers it drives: Chromium
+      # (the full browser, not the headless shell, which refuses APIs such as the screen wake
+      # lock) and WebKit, Safari's engine.
+      - name: Install browser for browser tests
+        id: e2e
+        if: steps.setup.outputs.has-project == 'true'
+        run: |
+          if ! node -e 'process.exit(require("./package.json").scripts?.["test:e2e"]?0:1)'; then
+            echo "::notice::No \"test:e2e\" script in package.json; skipping browser tests."
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          if node -e 'const p=require("./package.json"); process.exit({...p.dependencies,...p.devDependencies}.playwright?0:1)'; then
+            case "$(.github/scripts/pm.sh)" in
+              npm) npx --no-install playwright install --with-deps chromium webkit ;;
+              bun) bun x playwright install --with-deps chromium webkit ;;
+              pnpm) pnpm exec playwright install --with-deps chromium webkit ;;
+              yarn) yarn exec playwright install --with-deps chromium webkit ;;
+            esac
+          fi
+
+      - name: Browser tests
+        if: steps.e2e.outputs.run == 'true'
+        run: .github/scripts/run-script.sh test:e2e
+
       - name: Build
         if: steps.setup.outputs.has-project == 'true'
         run: |

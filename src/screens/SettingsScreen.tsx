@@ -2,7 +2,7 @@ import { useSignal } from '@preact/signals';
 import { Fragment } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { engine, engineState } from '../app/engine';
-import { SHORTCUTS } from '../app/shortcuts';
+import { ACTION_LABEL, PEDAL_ACTIONS, SHORTCUTS, type ShortcutAction } from '../app/shortcuts';
 import { screenWake, wakeStatus } from '../app/wake';
 import { BUILD } from '../build-info';
 import { engineStatusText } from '../components/EngineStatus';
@@ -69,6 +69,44 @@ function Diagnostics() {
         </>
       )}
     </dl>
+  );
+}
+
+function PedalSection() {
+  const pedal = settings.value.pedal;
+  const set = (change: Partial<typeof pedal>) => updateSettings((c) => ({ ...c, pedal: { ...c.pedal, ...change } }));
+  const choice = (id: string, label: string, value: ShortcutAction, onChange: (a: ShortcutAction) => void) => (
+    <div class="field">
+      <label class="slider__label" for={id}>
+        {label}
+      </label>
+      <select id={id} class="select" value={value} disabled={!pedal.on} onChange={(e) => onChange((e.currentTarget as HTMLSelectElement).value as ShortcutAction)}>
+        {PEDAL_ACTIONS.map((a) => (
+          <option key={a} value={a}>
+            {ACTION_LABEL[a]}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+  return (
+    <section class="panel" aria-labelledby="pedal-title">
+      <h2 id="pedal-title" class="panel__title">
+        Foot pedal
+      </h2>
+      <Switch
+        label="Use a foot pedal"
+        description="For Bluetooth page-turner pedals, so both hands stay free."
+        checked={pedal.on}
+        onChange={(on) => set({ on })}
+      />
+      {choice('pedal-left', 'Left pedal (Page Up, ← or ↑)', pedal.left, (left) => set({ left }))}
+      {choice('pedal-right', 'Right pedal (Page Down, → or ↓)', pedal.right, (right) => set({ right }))}
+      <p class="note">
+        Pair the pedal with this device first. While this is on, Page Up and Page Down no longer
+        scroll; on a slider or a choice, the arrow keys keep moving it.
+      </p>
+    </section>
   );
 }
 
@@ -404,6 +442,7 @@ export function SettingsScreen() {
           />
         </section>
 
+        <PedalSection />
         <StorageSection />
         <BackupSection />
         <ShortcutsSection />

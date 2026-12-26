@@ -163,19 +163,23 @@ describe('stroke detail', () => {
   });
 
   it('plays each stroke through a low-pass set by its level', async () => {
-    // Teentaal at 120 with no variation: sam is accented, the khali's Ta is not.
-    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 });
+    // Teentaal at 120 with no variation: sam is accented, the khali's Ta is not. At 48 kHz the
+    // cutoffs aren't capped by the sample rate, so different levels must give different cutoffs.
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0 }, undefined, undefined, 48_000);
     inst.start(0);
     run(4.6);
     const levels = new Set<number>();
+    const cutoffs = new Set<number>();
     for (const src of ctx.sources) {
       const tone = src.connections[0] as FakeBiquad;
       const level = voiceGain(src).gain.events[0]!.value;
       levels.add(Number(level.toFixed(3)));
       expect(tone.type).toBe('lowpass');
       expect(tone.frequency.value).toBeCloseTo(Math.min(toneCutoffHz(level), ctx.sampleRate * 0.45), 6);
+      cutoffs.add(Math.round(tone.frequency.value));
     }
     expect(levels.size).toBeGreaterThan(1); // more than one level was checked
+    expect(cutoffs.size).toBeGreaterThan(1); // and each got its own cutoff
   });
 
   it('plays the same exact sample every time when natural variation is off', async () => {
@@ -188,11 +192,12 @@ describe('stroke detail', () => {
   });
 });
 
-async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')!.parsed, renderer: StrokeRenderer = inlineStrokeRenderer()) {
-  const ctx = new FakeAudioContext({ sampleRate: SR });
+async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')!.parsed, renderer: StrokeRenderer = inlineStrokeRenderer(), sampleRate = SR) {
+  const ctx = new FakeAudioContext({ sampleRate });
   ctx.state = 'running';
   const ticker = new ManualTicker();
-  const inst = new TablaInstrument(renderer, (c) => new LookaheadClock(() => c.currentTime, ticker, { lookahead: 0.2 }));
+  let clock: LookaheadClock | null = null;
+  const inst = new TablaInstrument(renderer, (c) => (clock = new LookaheadClock(() => c.currentTime, ticker, { lookahead: 0.2 })));
   inst.setPitch(277, 104);
   inst.setTheka(theka);
   inst.setConfig({ ...DEFAULT_TABLA, ...config });
@@ -204,7 +209,7 @@ async function setup(config: Partial<TablaConfig> = {}, theka = thekaById('t00')
       ticker.fire();
     }
   };
-  return { ctx, inst, run, ticker, out };
+  return { ctx, inst, run, ticker, out, clock: () => clock! };
 }
 
 /** Which drum a source plays through: its gain goes to the dayan or bayan bus. */
@@ -299,6 +304,184 @@ describe('TablaInstrument', () => {
     expect(dayan[0]!.playbackRate.events.some((e) => e.type === 'target')).toBe(true);
     for (const s of dayan) expect(s.playbackRate.value).toBeCloseTo(2 ** (2 / 12), 9);
     expect(dayan.length).toBeGreaterThan(1);
+  });
+
+  it('counts in with light dayan strokes, then starts the theka at sam', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0, countIn: 4 }, four);
+    inst.start(1);
+    run(3.6);
+    const starts = ctx.sources.map((s) => s.startedAt!).sort((a, b) => a - b);
+    // Four count-in strokes half a second apart, then Dha (both drums) at sam, 1 + 4 × 0.5 = 3 s.
+    expect(starts.slice(0, 4)).toEqual([1, 1.5, 2, 2.5]);
+    expect(starts.filter((t) => Math.abs(t - 3) < 1e-9)).toHaveLength(2);
+    expect(inst.countInUntil).toBe(3);
+    expect(inst.recentBeats()[0]!.time).toBe(3);
+  });
+
+  it('cancels a count-in still to come when stopped', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0, countIn: 8 });
+    inst.start(0.5);
+    run(1);
+    inst.stop(ctx.currentTime);
+    const later = ctx.sources.filter((s) => s.startedAt! > ctx.currentTime);
+    expect(later.length).toBeGreaterThan(0);
+    for (const s of later) expect(s.stoppedAt).not.toBeNull();
+    expect(inst.countInUntil).toBe(0);
+  });
+
+  it('ramps the tempo at sam and tells listeners as each step is heard', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0, ramp: { on: true, step: 30, every: 1, target: 120 } }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: [number, number][] = [];
+      inst.onTempoChange((t) => heard.push([t, ctx.currentTime]));
+      inst.start(0);
+      for (let i = 0; i < 400; i++) {
+        run(0.025);
+        await vi.advanceTimersByTimeAsync(25);
+      }
+      expect(heard.map((h) => h[0])).toEqual([90, 120]);
+      // Announced when the sam sounds (cycle 1 at 4 s, cycle 2 at 4 + 8/3 s), not before.
+      expect(heard[0]![1]).toBeGreaterThanOrEqual(4 - 0.03);
+      expect(heard[0]![1]).toBeLessThan(4.1);
+      expect(inst.tempo).toBe(120);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports the theka and tempo it plays when they are heard, and not a switch cut off by stop', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const other = parseTheka('Na | Tin | Tin | Na', ['X', '2', '0', '3']);
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0 }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: { theka: unknown; tempo: number; at: number }[] = [];
+      inst.onHeard((h) => heard.push({ ...h, at: ctx.currentTime }));
+      inst.start(0);
+      const step = async (seconds: number) => {
+        for (let t = 0; t < seconds; t += 0.025) {
+          run(0.025);
+          await vi.advanceTimersByTimeAsync(25);
+        }
+      };
+      await step(2);
+      expect(heard).toEqual([{ theka: four, tempo: 60, at: expect.any(Number) }]);
+      inst.setTheka(other);
+      await step(3);
+      expect(heard.map((h) => h.theka)).toEqual([four, other]);
+      // Reported when its first matra sounds, not when it was chosen or queued.
+      const first = inst.recentBeats().find((b) => b.theka === other)!;
+      expect(heard[1]!.at).toBeGreaterThanOrEqual(first.time - 0.03);
+      expect(heard[1]!.at).toBeLessThan(first.time + 0.1);
+
+      // A switch the lookahead has queued, but a stop cuts off before it sounds, is never reported.
+      inst.setTheka(four);
+      const queued = () => inst.recentBeats().some((b) => b.theka === four && b.time > ctx.currentTime);
+      for (let i = 0; i < 80 && !queued(); i++) await step(0.025);
+      expect(queued()).toBe(true); // in the lookahead, not yet heard
+      inst.stop(ctx.currentTime);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(heard.map((h) => h.theka)).toEqual([four, other]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports at the stop a beat that sounded but whose report had not run yet', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0 }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: unknown[] = [];
+      inst.onHeard((h) => heard.push(h.theka));
+      inst.start(0);
+      run(1); // the first beat has sounded; the timers (a busy main thread) haven't run
+      expect(heard).toEqual([]);
+      inst.stop(ctx.currentTime);
+      expect(heard).toEqual([four]);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(heard).toEqual([four]); // once
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a queued ramp step when the player changes the tempo before it is heard', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const ramp = { on: true, step: 20, every: 1, target: 120 };
+    const { inst, run } = await setup({ tempo: 60, variation: 0, ramp }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: number[] = [];
+      inst.onTempoChange((t) => heard.push(t));
+      inst.start(0);
+      // Just before sam at 4 s: the lookahead has queued sam at 80, not yet announced.
+      run(3.9);
+      expect(inst.tempo).toBe(80);
+      // The player turns the ramp off and picks 70.
+      inst.setConfig({ ...DEFAULT_TABLA, tempo: 70, variation: 0, ramp: { ...ramp, on: false } });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(heard).toEqual([]); // the step to 80 never reaches the settings
+      expect(inst.tempo).toBe(70);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('applies a tempo the player chooses even when the settings already show it', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const ramp = { on: true, step: 20, every: 1, target: 120 };
+    const { inst, run } = await setup({ tempo: 60, variation: 0, ramp }, four);
+    vi.useFakeTimers();
+    try {
+      const heard: number[] = [];
+      inst.onTempoChange((t) => heard.push(t));
+      inst.start(0);
+      run(3.9);
+      expect(inst.tempo).toBe(80); // queued, while 60 is still shown
+      // The player picks 60, which the settings already hold: setConfig alone would see no change.
+      inst.chooseTempo(60);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(heard).toEqual([]);
+      expect(inst.tempo).toBe(60);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores its own ramp step coming back through the settings, even late', async () => {
+    const four = parseTheka('Dha | Dhin | Dhin | Dha', ['X', '2', '0', '3']);
+    const ramp = { on: true, step: 30, every: 1, target: 150 };
+    const { inst, run } = await setup({ tempo: 60, variation: 0, ramp }, four);
+    vi.useFakeTimers();
+    try {
+      let config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ramp };
+      const after: number[] = [];
+      inst.onTempoChange((tempo) => {
+        config = { ...config, tempo };
+        inst.setConfig(config);
+        after.push(inst.tempo);
+      });
+      inst.start(0);
+      // Run the audio far ahead of the timers (a hidden page's long lookahead): the sequencer
+      // reaches 150 before the step to 90 is announced. The echo of 90 must not pull it back.
+      run(9);
+      expect(inst.tempo).toBe(150);
+      await vi.advanceTimersByTimeAsync(20_000);
+      // Each step (90, 120, 150) came back through the settings after the sequencer reached
+      // 150, and none of them pulled it back.
+      expect(after).toEqual([150, 150, 150]);
+      expect(inst.tempo).toBe(150);
+      expect(config.tempo).toBe(150);
+      // A tempo the player picks afterwards still applies.
+      inst.setConfig({ ...config, tempo: 90 });
+      expect(inst.tempo).toBe(90);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('re-renders only the Ge when the bayan glide changes, and asks for the right bend', async () => {
@@ -538,6 +721,344 @@ describe('mridangam', () => {
     const talaBeats = inst.recentBeats().filter((b) => b.theka.tradition === 'carnatic');
     expect(talaBeats.length).toBeGreaterThan(2);
     for (const b of talaBeats) expect(ctx.sources.some((src) => Math.abs(src.startedAt! - b.time) < 1e-9)).toBe(true);
+  });
+});
+
+describe('lehra', () => {
+  const lehra = (id: string, volume = 60) => ({ lehra: { id, volume } });
+
+  it('plays the melody in time with the matras, at the tuned swaras', async () => {
+    // Bhupali · 8 on an 8-matra theka: S R G P | D P G R, one note a matra.
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0, ...lehra('l8-bhupali') }, thekaById('t60')!.parsed);
+    inst.setLehraTuning(220, 'equal');
+    inst.start(0.1);
+    run(1.2);
+    // Each note: two reeds and a sub-octave, all started together.
+    const notes = ctx.oscillators.filter((o) => o.type === 'square');
+    expect(notes.slice(0, 3).map((o) => o.startedAt)).toEqual([0.1, 0.6, 1.1]);
+    // Sa, Re, Ga in equal temperament from Sa = 220 Hz; the square sounds an octave down.
+    expect(notes.slice(0, 3).map((o) => o.frequency.value * 2)).toEqual([220, 220 * 2 ** (2 / 12), 220 * 2 ** (4 / 12)].map((f) => expect.closeTo(f, 6)));
+  });
+
+  it('uses just intervals when the tuning asks for them', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0, ...lehra('l8-bhupali') }, thekaById('t60')!.parsed);
+    inst.setLehraTuning(220, 'just');
+    inst.start(0);
+    run(1.1);
+    const ga = ctx.oscillators.filter((o) => o.type === 'square')[2]!;
+    expect(ga.frequency.value * 2).toBeCloseTo(220 * 1.25, 6);
+  });
+
+  it('splits a matra between its notes', async () => {
+    // Yaman · 8 matra 2 is "N.,R": two half-matra notes.
+    const { ctx, inst, run } = await setup({ tempo: 60, variation: 0, ...lehra('l8-yaman') }, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(1.3);
+    expect(ctx.oscillators.filter((o) => o.type === 'square').map((o) => o.startedAt)).toEqual([0, 1, 1.5]);
+  });
+
+  it('waits through the count-in and starts at sam with the theka', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0, countIn: 4, ...lehra('l8-bhupali') }, thekaById('t60')!.parsed);
+    inst.start(1);
+    run(4.2);
+    // Four count-in strokes from 1 s, half a second apart: sam is at 3 s, and the melody with it.
+    expect(inst.countInUntil).toBe(3);
+    expect(ctx.oscillators.filter((o) => o.type === 'square').slice(0, 3).map((o) => o.startedAt)).toEqual([3, 3.5, 4]);
+    expect(ctx.oscillators.every((o) => o.startedAt! >= 3)).toBe(true);
+  });
+
+  it('follows a tempo ramp, splitting each matra at the new tempo', async () => {
+    // One cycle (8 matras) at 60, then 120 from the second sam at 8 s. Yaman · 8 splits matra 2
+    // into two half-matra notes: 1 and 1.5 s in the first cycle, 8.5 and 8.75 s in the second.
+    const { ctx, inst, run } = await setup(
+      { tempo: 60, variation: 0, ramp: { on: true, step: 60, every: 1, target: 120 }, ...lehra('l8-yaman') },
+      thekaById('t60')!.parsed,
+    );
+    inst.start(0);
+    run(9.2);
+    const starts = ctx.oscillators.filter((o) => o.type === 'square').map((o) => o.startedAt!);
+    expect(starts.slice(0, 3)).toEqual([0, 1, 1.5]);
+    expect(starts.filter((t) => t >= 8).slice(0, 4)).toEqual([8, 8.5, 8.75, 9]);
+  });
+
+  it('moves the later part of a split matra with a tempo change made during the matra', async () => {
+    // Yaman · 8 at 60: matra 2 ("N.,R") starts at 1 s, its second half due at 1.5 s.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l8-yaman') };
+    const { ctx, inst, run } = await setup(config, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(1.05);
+    // To 120 at 1.05 s, beat position 1.05: position 1.5 (the second half) is 0.45 beats on, at
+    // 1.275 s, and the next matra (position 2) at 1.525 s, as the strokes are.
+    inst.setConfig({ ...config, tempo: 120 });
+    run(0.6);
+    const starts = ctx.oscillators.filter((o) => o.type === 'square').map((o) => o.startedAt!);
+    expect(starts.slice(0, 4)).toEqual([0, 1, expect.closeTo(1.275, 9), expect.closeTo(1.525, 9)]);
+  });
+
+  it('starts a split note with the stroke at the same beat position after a big tempo change', async () => {
+    // Yaman · 8 on Keherwa 2 at 60: matra 2 is "N.,R" against "NaTi", both halves due at 1.5 s.
+    // Down to 10 at about 1.25 s, before either is scheduled: both move to the same new time,
+    // well over a second later.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l8-yaman') };
+    const { ctx, inst, run } = await setup(config, thekaById('t61')!.parsed);
+    inst.start(0);
+    run(1.25);
+    const t = ctx.currentTime;
+    const strokesBefore = ctx.sources.length;
+    inst.setConfig({ ...config, tempo: 10 });
+    run(2);
+    const expected = t + (1.5 - t) * 6;
+    const re = ctx.oscillators.filter((o) => o.type === 'square')[2]!;
+    expect(re.startedAt!).toBeCloseTo(expected, 9);
+    const ti = Math.min(...ctx.sources.slice(strokesBefore).map((s) => s.startedAt!));
+    expect(ti).toBeCloseTo(expected, 9);
+  });
+
+  it('ends a held note with its matra after a tempo change during it', async () => {
+    // Bhupali · 16 at 60: "S R G -", so Ga is held from 2 s to position 4, at 4 s. To 120 at
+    // about 2.5 s: position 4 comes sooner, and the note's release moves with it.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l16-bhupali') };
+    const { ctx, inst, run } = await setup(config);
+    inst.start(0);
+    run(2.5);
+    const t = ctx.currentTime;
+    const ga = ctx.oscillators.filter((o) => o.type === 'square')[2]!;
+    expect(ga.startedAt).toBe(2);
+    const before = ga.stoppedAt!;
+    inst.setConfig({ ...config, tempo: 120 });
+    const sam = t + (4 - t) * 0.5;
+    expect(ga.stoppedAt!).toBeCloseTo(before - (4 - sam), 9);
+    run(1);
+    // The next note, Pa, starts at position 4, where Ga's release now begins.
+    const pa = ctx.oscillators.filter((o) => o.type === 'square')[3]!;
+    expect(pa.startedAt!).toBeCloseTo(sam, 9);
+  });
+
+  it('stops the melody when it is switched off or changed, and plays only the new one', async () => {
+    // Bhupali · 8 at 30: a note every 2 s.
+    const config = { ...DEFAULT_TABLA, tempo: 30, variation: 0, ...lehra('l8-bhupali') };
+    const { ctx, inst, run } = await setup(config, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(1);
+    const first = ctx.oscillators.filter((o) => o.type === 'square')[0]!;
+    inst.setConfig({ ...config, lehra: { id: 'off', volume: 60 } });
+    // The sounding note fades out now rather than holding to its end near 2 s.
+    expect(first.stoppedAt!).toBeLessThanOrEqual(ctx.currentTime + 0.25 + 1e-9);
+    const count = ctx.oscillators.length;
+    run(4);
+    expect(ctx.oscillators).toHaveLength(count);
+    // Another melody: only its notes from the next matra on.
+    inst.setConfig({ ...config, lehra: { id: 'l8-yaman', volume: 60 } });
+    run(2.1);
+    const yaman = ctx.oscillators.slice(count).filter((o) => o.type === 'square');
+    expect(yaman.length).toBeGreaterThan(0);
+    for (const o of yaman) expect(o.startedAt!).toBeGreaterThan(5);
+  });
+
+  it('cuts a held note at a switch to a theka the melody does not fit', async () => {
+    // Bhupali · 16 at 60 on Teentaal: "S R G -", so Ga sounds from 2 s to 4 s. Keherwa (8
+    // matras) takes over at the next matra, 3 s, in the middle of that Ga.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l16-bhupali') };
+    const { ctx, inst, run } = await setup(config);
+    inst.start(0);
+    run(2.05);
+    inst.setTheka(thekaById('t60')!.parsed);
+    run(3);
+    const notes = ctx.oscillators.filter((o) => o.type === 'square');
+    expect(notes.map((o) => o.startedAt)).toEqual([0, 1, 2]);
+    expect(notes[2]!.stoppedAt!).toBeLessThanOrEqual(3 + 0.25 + 1e-9);
+  });
+
+  it('keeps the end of a note already inside the scheduled window', async () => {
+    // Yaman · 8 on Keherwa 1 (one bol a matra) at 60: matra 2 is "N.,R", so Ni ends and Re
+    // starts at 1.5 s, where no stroke falls. Once the window reaches 1.5 s, Re is queued to start
+    // then; slowing down must not stretch Ni over it (nor clip Ni if speeding up).
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l8-yaman') };
+    const { ctx, inst, run } = await setup(config, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(1.4);
+    const [ni, re] = ctx.oscillators.filter((o) => o.type === 'square').slice(1, 3);
+    expect(re!.startedAt).toBe(1.5);
+    const before = ni!.stoppedAt!;
+    inst.setConfig({ ...config, tempo: 10 });
+    expect(ni!.stoppedAt).toBe(before);
+    expect(re!.startedAt).toBe(1.5);
+  });
+
+  it('cuts a held note at a switch to another theka of the same length, and starts again at its sam', async () => {
+    // As above, switching to another 16-matra theka with a ramp step at its sam: the melody
+    // starts again from Sa at the switch (3 s), and Ga does not hold over it.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ramp: { on: true, step: 60, every: 1, target: 120 }, ...lehra('l16-bhupali') };
+    const { ctx, inst, run } = await setup(config);
+    inst.start(0);
+    run(2.05);
+    inst.setTheka(thekaById('t01')!.parsed);
+    run(1.2);
+    const notes = ctx.oscillators.filter((o) => o.type === 'square');
+    expect(notes.map((o) => o.startedAt)).toEqual([0, 1, 2, 3]);
+    expect(notes[2]!.stoppedAt!).toBeLessThanOrEqual(3 + 0.25 + 1e-9);
+    expect(notes[3]!.frequency.value).toBeCloseTo(notes[0]!.frequency.value, 9);
+  });
+
+  it('keeps a queued note before the next one after a sharp speed-up', async () => {
+    // Yaman · 8 on Keherwa 1 at 60: Re (second half of "N.,R") is queued at 1.5 s by 1.4 s,
+    // where no stroke falls. Up to 600 then: the change takes effect from Re's start, so Ga
+    // (position 2) follows it, half a matra at 600 later, rather than starting before it.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l8-yaman') };
+    const { ctx, inst, run } = await setup(config, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(1.4);
+    inst.setConfig({ ...config, tempo: 600 });
+    run(0.3);
+    const [re, ga] = ctx.oscillators.filter((o) => o.type === 'square').slice(2, 4);
+    expect(re!.startedAt).toBe(1.5);
+    expect(ga!.startedAt!).toBeCloseTo(1.55, 9);
+  });
+
+  it('lets a tempo change take effect at once after the melody is switched off', async () => {
+    // As above, but the melody is switched off at 1.4 s, so Re never starts and the change to
+    // 600 needn't wait for it: the next stroke (position 2) comes 0.06 s after the change.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l8-yaman') };
+    const { ctx, inst, run } = await setup(config, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(1.4);
+    const off = { ...config, lehra: { id: 'off', volume: 60 } };
+    inst.setConfig(off);
+    const t = ctx.currentTime;
+    const before = ctx.sources.length;
+    inst.setConfig({ ...off, tempo: 600 });
+    run(0.2);
+    const next = Math.min(...ctx.sources.slice(before).map((s) => s.startedAt!));
+    expect(next).toBeCloseTo(t + (2 - t) * 0.1, 9);
+  });
+
+  it('does not rewind the beat when the melody is switched off after a change that waited for it', async () => {
+    // As above: at 1.4 s, 600 is set to start after Re (1.5 s). Then the melody is switched off
+    // (Re never starts) and the tempo set back to 60, all before the next pass: the next stroke
+    // stays at 2 s.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l8-yaman') };
+    const { ctx, inst, run } = await setup(config, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(1.4);
+    const before = ctx.sources.length;
+    inst.setConfig({ ...config, tempo: 600 });
+    const off = { ...config, tempo: 600, lehra: { id: 'off', volume: 60 } };
+    inst.setConfig(off);
+    inst.setConfig({ ...off, tempo: 60 });
+    run(0.7);
+    const next = Math.min(...ctx.sources.slice(before).map((s) => s.startedAt!));
+    expect(next).toBeCloseTo(2, 9);
+  });
+
+  it('keeps an end the hidden-page window already reached, after the page is shown again', async () => {
+    // Yaman · 8 on Keherwa 1 at 20 (3 s a matra): matra 1 is "N.,R", so Ni ends and Re starts at
+    // 4.5 s, where no stroke falls; the next stroke is at 6 s. Hidden at about 3.1 s, the longer
+    // window queues Re. Shown again, the window shrinks below 4.5 s; a slowdown then must leave
+    // Ni's end, since Re is already queued to start there.
+    const config = { ...DEFAULT_TABLA, tempo: 20, variation: 0, ...lehra('l8-yaman') };
+    const { ctx, inst, run, clock } = await setup(config, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(3.1);
+    clock().setHidden(true);
+    run(0.1);
+    clock().setHidden(false);
+    run(0.1);
+    const [ni, re] = ctx.oscillators.filter((o) => o.type === 'square').slice(1, 3);
+    expect(re!.startedAt).toBe(4.5);
+    const before = ni!.stoppedAt;
+    inst.setConfig({ ...config, tempo: 10 });
+    expect(ni!.stoppedAt).toBe(before);
+  });
+
+  it('follows the latest of two tempo changes made between scheduling passes', async () => {
+    // Ga held from 2 s to position 4. At about 2.5 s, up to 600 moves position 4 into the window
+    // already scheduled; straight back to 60, before the next pass, puts it back at 4 s.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l16-bhupali') };
+    const { ctx, inst, run } = await setup(config);
+    inst.start(0);
+    run(2.5);
+    const ga = ctx.oscillators.filter((o) => o.type === 'square')[2]!;
+    const before = ga.stoppedAt!;
+    inst.setConfig({ ...config, tempo: 600 });
+    expect(ga.stoppedAt!).toBeLessThan(before);
+    inst.setConfig({ ...config, tempo: 60 });
+    expect(ga.stoppedAt!).toBeCloseTo(before, 9);
+    run(1.6);
+    expect(ctx.oscillators.filter((o) => o.type === 'square')[3]!.startedAt!).toBeCloseTo(4, 9);
+  });
+
+  it('keeps that cut when the tempo slows before it', async () => {
+    // As above, with the switch scheduled by 2.85 s; then down to 30, which would otherwise
+    // stretch Ga's end (position 4) well past the switch at 3 s.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l16-bhupali') };
+    const { ctx, inst, run } = await setup(config);
+    inst.start(0);
+    run(2.05);
+    inst.setTheka(thekaById('t60')!.parsed);
+    run(0.8);
+    const ga = ctx.oscillators.filter((o) => o.type === 'square')[2]!;
+    expect(ga.stoppedAt!).toBeLessThanOrEqual(3 + 0.25 + 1e-9);
+    inst.setConfig({ ...config, tempo: 30 });
+    expect(ga.stoppedAt!).toBeLessThanOrEqual(3 + 0.25 + 1e-9);
+  });
+
+  it('still plays the notes due before such a switch when one late timer reaches both', async () => {
+    // Yaman · 8 at 60 on Keherwa: the last matra is "G,R", at 7 and 7.5 s. Teentaal is asked
+    // for at 7.2 s; then a single late tick (a throttled timer) reaches past both 7.5 and the
+    // switch at 8 s.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l8-yaman') };
+    const { ctx, inst, run, ticker } = await setup(config, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(7.2);
+    inst.setTheka(thekaById('t00')!.parsed);
+    ctx.advance(0.7);
+    ticker.fire();
+    run(2);
+    const late = ctx.oscillators.filter((o) => o.type === 'square' && o.startedAt! >= 7);
+    // "G" at 7 s, and "R" as soon as the late tick allows; nothing from Teentaal's sam on.
+    expect(late).toHaveLength(2);
+    expect(late[1]!.startedAt!).toBeGreaterThanOrEqual(7.5);
+    expect(late[1]!.startedAt!).toBeLessThan(8);
+  });
+
+  it('retunes notes sounding or queued when Sa or the temperament changes', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0, ...lehra('l8-bhupali') }, thekaById('t60')!.parsed);
+    inst.setLehraTuning(220, 'equal');
+    inst.start(0);
+    run(0.35); // Sa sounding, Re queued at 0.5 s
+    inst.setLehraTuning(220 * 2 ** (1 / 12), 'just');
+    const [sa, re] = ctx.oscillators.filter((o) => o.type === 'square');
+    const newSa = 220 * 2 ** (1 / 12);
+    // The square sounds an octave below the note; both glide to the new tuning (just Re is 9/8).
+    expect(sa!.frequency.value * 2).toBeCloseTo(newSa, 6);
+    expect(re!.frequency.value * 2).toBeCloseTo(newSa * 9 / 8, 6);
+    expect(sa!.frequency.events.at(-1)!.type).toBe('target');
+  });
+
+  it('stays silent when the lehra does not fit the cycle, or is off', async () => {
+    const wrong = await setup({ tempo: 120, ...lehra('l8-yaman') }); // Teentaal: 16 matras
+    expect(wrong.inst.lehra).toBeNull();
+    wrong.inst.start(0);
+    wrong.run(2);
+    expect(wrong.ctx.oscillators).toHaveLength(0);
+    const off = await setup({ tempo: 120 });
+    off.inst.start(0);
+    off.run(2);
+    expect(off.ctx.oscillators).toHaveLength(0);
+  });
+
+  it('silences queued notes on stop', async () => {
+    const { ctx, inst, run } = await setup({ tempo: 120, variation: 0, ...lehra('l8-bhupali') }, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(0.35); // the note at 0 is sounding, and the lookahead has queued the one at 0.5
+    inst.stop(0.35);
+    for (const o of ctx.oscillators) expect(o.stoppedAt!).toBeLessThanOrEqual(Math.max(0.35 + 0.25, o.startedAt!));
+    const queued = ctx.oscillators.filter((o) => o.startedAt! > 0.35);
+    expect(queued.length).toBeGreaterThan(0);
+    for (const o of queued) expect(o.stoppedAt).toBe(o.startedAt);
+    const count = ctx.oscillators.length;
+    run(2);
+    expect(ctx.oscillators).toHaveLength(count);
   });
 });
 
