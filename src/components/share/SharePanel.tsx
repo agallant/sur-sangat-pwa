@@ -28,7 +28,7 @@ function QrCode({ text, label }: { text: string; label: string }) {
     import('uqr')
       .then(({ encode }) => {
         if (!live) return;
-        const qr = encode(text, { ecc: 'M', border: 2 });
+        const qr = encode(text, { ecc: 'M', border: 4 });
         let d = '';
         qr.data.forEach((row, y) =>
           row.forEach((dark, x) => {

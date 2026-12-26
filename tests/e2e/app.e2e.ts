@@ -213,6 +213,15 @@ describe('sharing', () => {
     const link = await page.getByLabel('Link', { exact: true }).inputValue();
     expect(link.startsWith(appUrl() + '#share=')).toBe(true);
     await page.getByRole('img', { name: /QR code for the link/ }).waitFor();
+    // The 4-module light margin the QR standard asks for, so cameras find the code on the dark panel.
+    const margins = await page.locator('.share__qr path').evaluate((path) => {
+      const size = Number((path.closest('svg')?.getAttribute('viewBox') ?? '').split(' ')[2]);
+      const moves = [...(path.getAttribute('d') ?? '').matchAll(/M(\d+) (\d+)/g)];
+      const xs = moves.map((m) => Number(m[1]));
+      const ys = moves.map((m) => Number(m[2]));
+      return [Math.min(...xs), Math.min(...ys), size - 1 - Math.max(...xs), size - 1 - Math.max(...ys)];
+    });
+    expect(Math.min(...margins)).toBeGreaterThanOrEqual(4);
     expect(await horizontalOverflow(page)).toBe(0);
     expect(await smallTapTargets(page)).toEqual([]);
 
