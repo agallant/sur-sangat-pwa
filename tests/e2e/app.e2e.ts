@@ -246,6 +246,37 @@ describe('sharing', () => {
     await page.context().close();
   });
 
+  it('never reports a copy of an old link as a copy of the new one', async () => {
+    const { page, errors } = await openApp(browser, PHONE);
+    // A clipboard that holds each copy until the test lets it finish.
+    await page.evaluate(() => {
+      const w = window as unknown as { finishCopy?: () => void };
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: () => new Promise<void>((done) => (w.finishCopy = done)) },
+      });
+    });
+    await page.locator('#preset-name').fill('Riyaz');
+    await page.getByRole('button', { name: 'Save current as preset' }).click();
+    await page.getByText('Edit Riyaz').click();
+    await page.getByRole('button', { name: 'Share', exact: true }).click();
+    const before = await page.getByLabel('Link', { exact: true }).inputValue();
+    await page.getByRole('button', { name: 'Copy link' }).click();
+    // The preset changes while that copy is under way: its link changes.
+    await page.locator('#theka-select').selectOption({ value: 't60' });
+    await page.getByRole('button', { name: 'Save current here' }).click();
+    await expect.poll(() => page.getByLabel('Link', { exact: true }).inputValue()).not.toBe(before);
+    await page.evaluate(() => (window as unknown as { finishCopy: () => void }).finishCopy());
+    await page.waitForTimeout(200);
+    expect(await page.getByText('Link copied.').count()).toBe(0);
+    // Copying the new link does say so.
+    await page.getByRole('button', { name: 'Copy link' }).click();
+    await page.evaluate(() => (window as unknown as { finishCopy: () => void }).finishCopy());
+    await page.getByText('Link copied.').waitFor();
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
   it('explains a damaged link instead of failing', async () => {
     const { page, errors } = await openApp(browser, PHONE, '#share=broken');
     await page.getByRole('heading', { name: 'This link can’t be used' }).waitFor();
