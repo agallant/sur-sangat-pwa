@@ -161,6 +161,8 @@ export class TablaInstrument implements Instrument {
   private readonly tempoListeners = new Set<(tempo: number) => void>();
   /** Last tempo the sequencer was seen to reach, so each change is announced once. */
   private scheduledTempo = 0;
+  /** The latest start of a lehra note queued: its time is fixed, so a tempo change starts after it. */
+  private lehraQueuedUntil = 0;
   /** A tempo this instrument announced, expected back once through `setConfig` (and ignored). */
   private echoTempo: number | null = null;
   private readonly tempoTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -227,7 +229,9 @@ export class TablaInstrument implements Instrument {
     for (const t of this.tempoTimers) clearTimeout(t);
     this.tempoTimers.clear();
     const now = (this.ctx as AudioContext).currentTime;
-    this.sequencer?.setTempo(tempo, now);
+    // From after the last queued stroke (the sequencer sees to that) and lehra note, so beat
+    // positions keep the times already queued for them.
+    this.sequencer?.setTempo(tempo, Math.max(now, this.lehraQueuedUntil));
     this.scheduledTempo = this.sequencer?.currentTempo ?? 0;
     this.retimeLehra(now);
   }
@@ -327,6 +331,7 @@ export class TablaInstrument implements Instrument {
     this.sequencer = new TaalSequencer(this.theka, this.config.tempo, when + count * spm);
     this.sequencer.setRamp(rampOf(this.config.ramp));
     this.scheduledTempo = this.config.tempo;
+    this.lehraQueuedUntil = 0;
     this.scheduledHeard = null;
     this.clock.add(this.task);
   }
@@ -473,6 +478,7 @@ export class TablaInstrument implements Instrument {
       osc.stop(stopAt);
       oscillators.push(osc);
     }
+    this.lehraQueuedUntil = Math.max(this.lehraQueuedUntil, time);
     const voice: LehraVoice = { oscillators, gain, start: time, stopAt, swara, octave, end, endPos, endAt, committed: false };
     oscillators[0]!.onended = () => {
       gain.disconnect();
@@ -484,6 +490,8 @@ export class TablaInstrument implements Instrument {
   /** Stops the lehra from `when`: notes still to be scheduled are dropped, the rest silenced. */
   private dropLehra(when: number): void {
     this.lehraPending.length = 0;
+    // Notes queued from `when` on never start, so they no longer hold back a tempo change.
+    this.lehraQueuedUntil = Math.min(this.lehraQueuedUntil, when);
     this.stopLehra(when);
   }
 

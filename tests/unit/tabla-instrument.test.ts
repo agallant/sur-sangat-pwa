@@ -846,6 +846,38 @@ describe('lehra', () => {
     expect(notes[3]!.frequency.value).toBeCloseTo(notes[0]!.frequency.value, 9);
   });
 
+  it('keeps a queued note before the next one after a sharp speed-up', async () => {
+    // Yaman · 8 on Keherwa 1 at 60: Re (second half of "N.,R") is queued at 1.5 s by 1.4 s,
+    // where no stroke falls. Up to 600 then: the change takes effect from Re's start, so Ga
+    // (position 2) follows it, half a matra at 600 later, rather than starting before it.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l8-yaman') };
+    const { ctx, inst, run } = await setup(config, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(1.4);
+    inst.setConfig({ ...config, tempo: 600 });
+    run(0.3);
+    const [re, ga] = ctx.oscillators.filter((o) => o.type === 'square').slice(2, 4);
+    expect(re!.startedAt).toBe(1.5);
+    expect(ga!.startedAt!).toBeCloseTo(1.55, 9);
+  });
+
+  it('lets a tempo change take effect at once after the melody is switched off', async () => {
+    // As above, but the melody is switched off at 1.4 s, so Re never starts and the change to
+    // 600 needn't wait for it: the next stroke (position 2) comes 0.06 s after the change.
+    const config = { ...DEFAULT_TABLA, tempo: 60, variation: 0, ...lehra('l8-yaman') };
+    const { ctx, inst, run } = await setup(config, thekaById('t60')!.parsed);
+    inst.start(0);
+    run(1.4);
+    const off = { ...config, lehra: { id: 'off', volume: 60 } };
+    inst.setConfig(off);
+    const t = ctx.currentTime;
+    const before = ctx.sources.length;
+    inst.setConfig({ ...off, tempo: 600 });
+    run(0.2);
+    const next = Math.min(...ctx.sources.slice(before).map((s) => s.startedAt!));
+    expect(next).toBeCloseTo(t + (2 - t) * 0.1, 9);
+  });
+
   it('keeps an end the hidden-page window already reached, after the page is shown again', async () => {
     // Yaman · 8 on Keherwa 1 at 20 (3 s a matra): matra 1 is "N.,R", so Ni ends and Re starts at
     // 4.5 s, where no stroke falls; the next stroke is at 6 s. Hidden at about 3.1 s, the longer
