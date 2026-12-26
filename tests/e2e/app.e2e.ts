@@ -794,3 +794,53 @@ describe('theka editor', () => {
     await page.context().close();
   });
 });
+
+describe('Devanagari', () => {
+  it('shows bols, swaras and the taal name in Devanagari when chosen', async () => {
+    const { page, errors } = await openApp(browser, PHONE, '#settings');
+    // The choice itself is marked as Hindi; the Latin one is not.
+    expect(await page.locator('.segmented__option span[lang="hi"]').allTextContents()).toEqual(['धा धिं · सा प']);
+    await page.getByRole('radio', { name: 'धा धिं · सा प' }).click();
+    await page.evaluate(() => (location.hash = ''));
+    await page.locator('.matra__bols:not(.matra__alt)').first().waitFor();
+    expect(await page.locator('.matra__bols:not(.matra__alt)').first().textContent()).toBe('धा');
+    expect(await page.locator('.theka-info [lang="hi"]').first().textContent()).toBe('तीनताल');
+    await page.getByRole('radio', { name: 'प', exact: true }).waitFor();
+    // Swaras are marked as Hindi; "(low)" and "Off" stay English.
+    expect(await page.locator('.segmented__option [lang="hi"]', { hasText: 'प' }).count()).toBe(1);
+    expect(await page.locator('.strings__label').allTextContents()).toEqual(['प (low)', 'सा', 'सा', 'सा (low)']);
+    expect(await page.locator('.strings__label [lang="hi"]').allTextContents()).toEqual(['प', 'सा', 'सा', 'सा']);
+    // The beat list's spoken name stays in one language (English, Latin letters).
+    expect(await page.locator('.beats__vibhags').getAttribute('aria-label')).toMatch(/^Teentaal: 16 matras/);
+    // The densest theka still fits a small phone in Devanagari.
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.locator('#theka-select').selectOption('t05');
+    await expect.poll(() => page.locator('.matra__bols:not(.matra__alt)').nth(2).textContent()).toBe('तिरकिट');
+    expect(await horizontalOverflow(page)).toBe(0);
+    // Carnatic sollukattu too: Adi tala on the mridangam.
+    await page.locator('#theka-select').selectOption('c01');
+    await expect.poll(() => page.locator('.matra__bols:not(.matra__alt)').first().textContent()).toBe('त');
+    // An ending variation's bols, while it plays, in the same script.
+    const ended = { v: 1, t: { n: 'With ending', tl: 'My own taal', no: 'Dha Ge Na Ti | Na Ka Dhi Na', m: ['X', '0'], bpm: 240, e: { no: 'TiRaKiTa Dha', ev: 1 } } };
+    await page.evaluate((h) => (location.hash = h), '#share=' + Buffer.from(JSON.stringify(ended)).toString('base64url'));
+    await page.getByRole('button', { name: 'Add to my thekas' }).click();
+    await page.getByRole('button', { name: 'Play it in the studio' }).click();
+    // A taal name the app can't write in Devanagari stays as written, and isn't marked as Hindi.
+    await expect.poll(() => page.locator('#theka-select option:checked').textContent()).toContain('With ending');
+    const info = page.locator('.theka-info', { hasText: 'My own taal' });
+    await info.waitFor();
+    expect(await info.locator('[lang="hi"]').count()).toBe(0);
+    await page.getByRole('button', { name: 'Play tabla' }).click();
+    await page.getByRole('button', { name: 'Stop tabla' }).waitFor({ timeout: 20_000 });
+    await expect.poll(() => page.locator('.matra.is-varied .matra__alt').first().textContent(), { timeout: 5000 }).toMatch(/^(तिरकिट|धा)$/);
+    await page.getByRole('button', { name: 'Stop tabla' }).click();
+    // Back to Latin letters.
+    await page.evaluate(() => (location.hash = '#settings'));
+    await page.getByRole('radio', { name: 'Dha Dhin · Sa Pa' }).click();
+    await page.evaluate(() => (location.hash = ''));
+    // (the theka from the link, which starts on Dha)
+    await expect.poll(() => page.locator('.matra__bols:not(.matra__alt)').first().textContent()).toBe('Dha');
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+});

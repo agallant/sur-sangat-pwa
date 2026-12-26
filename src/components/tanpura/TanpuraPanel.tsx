@@ -21,6 +21,7 @@ import { settings, updateSettings } from '../../state/store';
 import { Segmented } from '../Segmented';
 import { Slider } from '../Slider';
 import { StringDisplay } from './StringDisplay';
+import { SwaraName } from '../SwaraName';
 
 type TanpuraSettings = TanpuraConfig & { mix: { volume: number; muted: boolean } };
 
@@ -136,6 +137,7 @@ export function TanpuraPanel() {
   const isPlaying = playing.has('tanpura');
   const isStarting = starting.has('tanpura');
   const { pitch } = settings.value;
+  const script = settings.value.display.script;
   const tunings = tuneStrings(saHz(pitch), t.firstString, pitch.temperament);
   const pattern = patternFor(t.style, t.customPattern);
   const cycle = cycleCounts(pattern) * countSeconds(t.speed);
@@ -173,6 +175,7 @@ export function TanpuraPanel() {
 
       <StringDisplay
         tunings={tunings}
+        script={script}
         levels={t.levels}
         playing={isPlaying}
         now={() => engine.context?.currentTime ?? null}
@@ -191,7 +194,7 @@ export function TanpuraPanel() {
       <Segmented<FirstString>
         label="First string"
         value={t.firstString}
-        options={FIRST_STRING_OPTIONS.map((v) => ({ value: v, label: FIRST_STRING_LABEL[v] }))}
+        options={FIRST_STRING_OPTIONS.map((v) => ({ value: v, label: <SwaraName label={FIRST_STRING_LABEL[v]} script={script} /> }))}
         onChange={(firstString) => update(() => ({ firstString }))}
       />
 
