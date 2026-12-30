@@ -1,0 +1,1 @@
+{let e;self.onmessage=t=>{(t.origin===``||t.origin===self.location.origin)&&(e!==void 0&&clearInterval(e),e=setInterval(()=>self.postMessage(`tick`),t.data.intervalMs))}}
